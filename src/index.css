@@ -1,0 +1,272 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #f3f6f1;
+    color: #132a1c;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes wiggleSoft {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-3deg) scale(1.03);
+  }
+  75% {
+    transform: rotate(3deg) scale(1.03);
+  }
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes shineSweep {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  45%, 100% {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+
+.animate-float-gentle {
+  animation: floatGentle 3.2s ease-in-out infinite;
+}
+
+.animate-wiggle-soft {
+  animation: wiggleSoft 3.6s ease-in-out infinite;
+}
+
+.animate-pop-in {
+  animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-shine-sweep {
+  animation: shineSweep 4.2s ease-in-out infinite;
+}
+
+@keyframes goatGraze {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  30% {
+    transform: translateY(3px) rotate(8deg);
+  }
+  50% {
+    transform: translateY(4px) rotate(11deg);
+  }
+  70% {
+    transform: translateY(2px) rotate(6deg);
+  }
+}
+
+@keyframes goatChew {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(1.5px) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(3deg);
+  }
+  75% {
+    transform: translateY(2px) rotate(-3deg);
+  }
+}
+
+@keyframes goatRoam {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  25% {
+    transform: translate(12px, -2px);
+  }
+  50% {
+    transform: translate(22px, 1px);
+  }
+  75% {
+    transform: translate(10px, -2px);
+  }
+}
+
+@keyframes goatRoamReverse {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  25% {
+    transform: translate(-11px, 2px);
+  }
+  50% {
+    transform: translate(-20px, -1px);
+  }
+  75% {
+    transform: translate(-9px, 2px);
+  }
+}
+
+@keyframes cloudDrift {
+  0% {
+    transform: translateX(-18px);
+  }
+  50% {
+    transform: translateX(18px);
+  }
+  100% {
+    transform: translateX(-18px);
+  }
+}
+
+.animate-goat-graze {
+  animation: goatGraze 2.4s ease-in-out infinite;
+}
+
+.animate-goat-chew {
+  animation: goatChew 1.1s ease-in-out infinite;
+}
+
+.animate-goat-roam {
+  animation: goatRoam 6s ease-in-out infinite;
+}
+
+.animate-goat-roam-reverse {
+  animation: goatRoamReverse 6.5s ease-in-out infinite;
+}
+
+.animate-cloud-drift {
+  animation: cloudDrift 12s ease-in-out infinite;
+}
+
+@keyframes kenBurnsPasture {
+  0% {
+    transform: scale(1.04) translate(0%, 0%);
+  }
+  33% {
+    transform: scale(1.14) translate(-2.5%, -1.5%);
+  }
+  66% {
+    transform: scale(1.16) translate(2%, -1%);
+  }
+  100% {
+    transform: scale(1.04) translate(0%, 0%);
+  }
+}
+
+@keyframes grassSway {
+  0%, 100% {
+    transform: skewX(0deg) translateY(0px);
+  }
+  50% {
+    transform: skewX(6deg) translateY(1px);
+  }
+}
+
+@keyframes grassSwayAlt {
+  0%, 100% {
+    transform: skewX(0deg) translateY(0px);
+  }
+  50% {
+    transform: skewX(-6deg) translateY(1px);
+  }
+}
+
+@keyframes birdGlide {
+  0% {
+    transform: translate(-12px, 3px);
+  }
+  50% {
+    transform: translate(16px, -4px);
+  }
+  100% {
+    transform: translate(-12px, 3px);
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurnsPasture 14s ease-in-out infinite;
+}
+
+.animate-grass-sway {
+  animation: grassSway 3.2s ease-in-out infinite;
+}
+
+.animate-grass-sway-alt {
+  animation: grassSwayAlt 3.8s ease-in-out infinite;
+}
+
+.animate-bird-glide {
+  animation: birdGlide 9s ease-in-out infinite;
+}
+
+@keyframes spinMedallion {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-medallion {
+  animation: spinMedallion 8s linear infinite;
+}
+
+@keyframes herdBreath {
+  0%, 100% {
+    transform: scale(1) translateY(0px);
+  }
+  50% {
+    transform: scale(1.04) translateY(-3px);
+  }
+}
+
+@keyframes herdSway {
+  0%, 100% {
+    transform: translateX(0px) translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateX(3px) translateY(-2px) rotate(1deg);
+  }
+}
+
+.animate-herd-breath {
+  animation: herdBreath 3.8s ease-in-out infinite;
+}
+
+.animate-herd-sway {
+  animation: herdSway 4.6s ease-in-out infinite;
+}
+
