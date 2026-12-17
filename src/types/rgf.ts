@@ -19,6 +19,9 @@ export const LOGOS = {
   farmLicenceCert: '/assets/aistudio/image_d5004499.png',
   duitnowLogo: '/assets/aistudio/images__3__24a21ed0.jpg',
   tngLogo: '/assets/aistudio/images__4__57164f0f.jpg',
+  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_12.12.30_PM_546dde1f.jpeg',
+  withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
+  rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
 } as const;
 
 export const LOGO_OPTIONS: { label: string; src: string }[] = [
@@ -91,10 +94,12 @@ export interface SiteConfig {
   adminPasscode: string;
   paymentCountdownSeconds: number;
   paymentNoticeText: string;
+  withdrawalInstructions: string;
 }
 
 export interface InvestmentTier {
   id: string;
+  levelCode?: string;
   category: 'dairy' | 'breeding';
   name: string;
   subtitle: string;
@@ -152,6 +157,7 @@ export interface DepositWithdrawRequest {
 
 export interface SupportChatMessage {
   id: string;
+  userId?: string;
   sender: 'user' | 'admin';
   senderName: string;
   text: string;
@@ -159,6 +165,76 @@ export interface SupportChatMessage {
   readByAdmin: boolean;
   readByUser: boolean;
 }
+
+export type UserAccountStatus = 'active' | 'banned';
+
+export interface ManagedUser {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  walletBalance: number;
+  totalEarnings: number;
+  activePlanId: string | null;
+  status: UserAccountStatus;
+  banReason?: string;
+  createdAt: string;
+  loginPassword?: string;
+  fundPassword?: string;
+  avatarLogo?: string;
+  referralCode?: string;
+  boundAccounts?: BoundPaymentAccount[];
+}
+
+export interface BoundPaymentAccount {
+  id: string;
+  gatewayId: string;
+  gatewayName: string;
+  provider: GatewayProvider;
+  accountName: string;
+  accountNumber: string;
+  boundAt: string;
+}
+
+export interface UserProfile {
+  memberId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  loginPassword: string;
+  fundPassword: string;
+  avatarLogo?: string;
+  boundAccounts: BoundPaymentAccount[];
+}
+
+export const DEFAULT_USER_PROFILE: UserProfile = {
+  memberId: 'RGF-5647',
+  fullName: 'Royal Member',
+  email: '',
+  phone: '+60',
+  loginPassword: '123456',
+  fundPassword: '',
+  avatarLogo: LOGOS.darkGreenGold,
+  boundAccounts: [],
+};
+
+export const DEFAULT_MANAGED_USERS: ManagedUser[] = [
+  {
+    id: 'RGF-5647',
+    fullName: 'Royal Member',
+    email: '',
+    phone: '+60',
+    walletBalance: 0,
+    totalEarnings: 0,
+    activePlanId: null,
+    status: 'active',
+    createdAt: 'Active Session',
+    loginPassword: '123456',
+    fundPassword: '',
+    avatarLogo: LOGOS.darkGreenGold,
+    boundAccounts: [],
+  }
+];
 
 export const DEFAULT_SUPPORT_MESSAGES: SupportChatMessage[] = [
   {
@@ -172,17 +248,20 @@ export const DEFAULT_SUPPORT_MESSAGES: SupportChatMessage[] = [
   },
 ];
 
+export const CHOW_KONG_MING_REAL_QR_PAYLOAD =
+  '00020201021126440014A0000006150001010689005302121201568494625204000053034585802MY5912CHOWKONGMING6002MY6214061036546783446304D25E';
+
 export const DEFAULT_GATEWAYS: PaymentGateway[] = [
   {
     id: 'gw-duitnow',
-    name: 'DuitNow QR',
+    name: 'DuitNow QR (CHOW KONG MING)',
     provider: 'duitnow',
-    subtitle: 'Scan with TNG, MAE, CIMB, Public Bank & all MY Banks',
-    accountName: 'RGF ROYAL GOAT FARM SDN BHD',
-    accountNumber: '202601095647',
+    subtitle: 'Malaysia National QR · Auto-Filled RM Amount',
+    accountName: 'CHOW KONG MING',
+    accountNumber: '120156849462',
     bankName: 'DuitNow National QR (MY)',
-    duitnowPayload: '',
-    qrImageSrc: '',
+    duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
+    qrImageSrc: LOGOS.chowQrImg,
     preferDynamicAmountQr: true,
     enabled: true,
   },
@@ -190,12 +269,12 @@ export const DEFAULT_GATEWAYS: PaymentGateway[] = [
     id: 'gw-tng',
     name: "Touch 'n Go eWallet",
     provider: 'tng',
-    subtitle: 'Instant TNG eWallet QR · Auto-Filled RM Amount',
-    accountName: 'RGF ROYAL GOAT FARM',
-    accountNumber: 'TNG-8801-5647',
+    subtitle: 'TNG eWallet QR · CHOW KONG MING · Auto-Amount',
+    accountName: 'CHOW KONG MING',
+    accountNumber: '120156849462',
     bankName: "Touch 'n Go eWallet",
-    duitnowPayload: '',
-    qrImageSrc: '',
+    duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
+    qrImageSrc: LOGOS.chowQrImg,
     preferDynamicAmountQr: true,
     enabled: true,
   },
@@ -204,15 +283,33 @@ export const DEFAULT_GATEWAYS: PaymentGateway[] = [
     name: 'Maybank MAE / Bank Transfer',
     provider: 'maybank',
     subtitle: 'Maybank2u MAE QR & Instant Interbank Transfer',
-    accountName: 'RGF ROYAL GOAT FARM SDN BHD',
-    accountNumber: '5140 8821 9043',
-    bankName: 'Maybank Berhad',
-    duitnowPayload: '',
-    qrImageSrc: '',
+    accountName: 'CHOW KONG MING',
+    accountNumber: '120156849462',
+    bankName: 'Maybank / DuitNow MY',
+    duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
+    qrImageSrc: LOGOS.chowQrImg,
     preferDynamicAmountQr: true,
     enabled: true,
   },
 ];
+
+export const DEFAULT_WITHDRAWAL_INSTRUCTIONS = `RGF – ROYAL GOAT FARM
+WITHDRAWAL INSTRUCTIONS
+Withdrawal Information
+1. Withdrawal Hours:
+10:00 AM to 5:00 PM
+2. Availability:
+Interns: Monday to Sunday
+R-Level Staff: Monday to Friday
+3. Withdrawal Limits:
+One withdrawal allowed per day.
+Minimum withdrawal amount is 10 MYR.
+4. Processing Time:
+10 minutes to 72 hours.
+5. For Any Inquiries:
+Please contact RGF online customer service or your recruitment manager.
+RGF – Your Trusted Partner
+Grow Together, Prosper Together.`;
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
   brandName: 'RGF · ROYAL GOAT FARM',
@@ -230,10 +327,10 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   maintenanceMode: false,
   maintenanceMessage: 'RGF system maintenance is in progress. Please check back shortly.',
   requirePlanForTasks: true,
-  requireDepositApproval: true,
+  requireDepositApproval: false,
   allowWithdrawals: true,
   minDeposit: 100,
-  minWithdraw: 50,
+  minWithdraw: 10,
   dailyCheckInBonus: 2.5,
   supportHotline: '+60 11-2849 5520 (24/7)',
   supportChannel: '@RoyalGoatFarmRGF · support@royalgoatfarm.com',
@@ -242,66 +339,192 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   adminPasscode: '1234',
   paymentCountdownSeconds: 600,
   paymentNoticeText:
-    'Scan the QR code with any Malaysian eWallet or Banking App (DuitNow, Touch n Go, MAE, CIMB, Boost). The selected RM amount is automatically filled upon scan.',
+    'Scan the QR code with Touch n Go eWallet, DuitNow, MAE, CIMB, or Boost. Your selected RM deposit amount is embedded automatically upon scan.',
+  withdrawalInstructions: DEFAULT_WITHDRAWAL_INSTRUCTIONS,
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [
   {
-    id: 'r1',
+    id: 'intern',
+    levelCode: 'Intern',
     category: 'dairy',
-    name: 'Tier 1: Goat Cultivator (R1)',
-    subtitle: 'Healthy Goat • Starter Milk Yield',
-    dailyRate: 0.35,
-    minAmount: 500,
-    durationDays: 90,
-    maxRounds: 3,
+    name: 'Intern · Starter Goat Care',
+    subtitle: 'Free Trial Internship • 5 Daily Tasks',
+    dailyRate: 0,
+    minAmount: 0,
+    durationDays: 7,
+    maxRounds: 5,
     taskReward: 1.0,
-    stockLabel: '8 Goats (5 Boer & 3 Saanen)',
+    stockLabel: '3 Goats (Starter Training Paddock)',
+    bonus: 'RM 5.00 / Day',
+    featured: false,
+    enabled: true,
+    logoSrc: LOGOS.goatFarmWide,
+  },
+  {
+    id: 'r1',
+    levelCode: 'R1',
+    category: 'dairy',
+    name: 'R1 · Goat Cultivator Herd',
+    subtitle: '5 Daily Orders • RM 1.00 / Order',
+    dailyRate: 3.33,
+    minAmount: 150,
+    durationDays: 365,
+    maxRounds: 5,
+    taskReward: 1.0,
+    stockLabel: '5 Goats (3 Boer & 2 Saanen)',
+    bonus: '30d: RM 150 • 365d: RM 1,825',
     featured: false,
     enabled: true,
     logoSrc: LOGOS.goatFarmWide,
   },
   {
     id: 'r2',
+    levelCode: 'R2',
     category: 'dairy',
-    name: 'Tier 2: Royal Dairy Herd (R2)',
-    subtitle: 'Saanen & Toggenburg Fresh Milk Herd',
-    dailyRate: 0.48,
-    minAmount: 2500,
-    durationDays: 180,
-    maxRounds: 5,
-    taskReward: 2.0,
-    stockLabel: '23 Goats (15 Boer & 8 Saanen)',
-    bonus: '+1.2% Milk Bonus',
+    name: 'R2 · Royal Dairy Herd',
+    subtitle: '10 Daily Orders • RM 1.50 / Order',
+    dailyRate: 3.33,
+    minAmount: 450,
+    durationDays: 365,
+    maxRounds: 10,
+    taskReward: 1.5,
+    stockLabel: '10 Goats (6 Boer & 4 Saanen)',
+    bonus: '30d: RM 450 • 365d: RM 5,475',
     featured: true,
     enabled: true,
     logoSrc: LOGOS.rgfSilhouettes,
   },
   {
     id: 'r3',
+    levelCode: 'R3',
     category: 'dairy',
-    name: 'Tier 3: Royal Goat Estate (R3)',
-    subtitle: 'Commercial Fresh Milk Estate',
-    dailyRate: 0.62,
-    minAmount: 7500,
+    name: 'R3 · Royal Goat Estate',
+    subtitle: '20 Daily Orders • RM 2.25 / Order',
+    dailyRate: 3.33,
+    minAmount: 1350,
     durationDays: 365,
-    maxRounds: 8,
-    taskReward: 4.5,
-    stockLabel: '65 Goats (40 Boer & 25 Saanen)',
+    maxRounds: 20,
+    taskReward: 2.25,
+    stockLabel: '20 Goats (12 Boer & 8 Saanen)',
+    bonus: '30d: RM 1,350 • 365d: RM 16,425',
     featured: false,
     enabled: true,
     logoSrc: LOGOS.goldLaurelBadge,
   },
   {
+    id: 'r4',
+    levelCode: 'R4',
+    category: 'dairy',
+    name: 'R4 · Crowned Milk Estate',
+    subtitle: '40 Daily Orders • RM 4.00 / Order',
+    dailyRate: 3.57,
+    minAmount: 4480,
+    durationDays: 365,
+    maxRounds: 40,
+    taskReward: 4.0,
+    stockLabel: '40 Goats (25 Boer & 15 Saanen)',
+    bonus: '30d: RM 4,800 • 365d: RM 58,400',
+    featured: true,
+    enabled: true,
+    logoSrc: LOGOS.emeraldMeadowCrest,
+  },
+  {
+    id: 'r5',
+    levelCode: 'R5',
+    category: 'dairy',
+    name: 'R5 · Emerald Pasture Reserve',
+    subtitle: '80 Daily Orders • RM 6.00 / Order',
+    dailyRate: 3.57,
+    minAmount: 13440,
+    durationDays: 365,
+    maxRounds: 80,
+    taskReward: 6.0,
+    stockLabel: '80 Goats (Commercial Milk Wing)',
+    bonus: '30d: RM 14,400 • 365d: RM 175,200',
+    featured: false,
+    enabled: true,
+    logoSrc: LOGOS.royalCrownCrest,
+  },
+  {
+    id: 'r6',
+    levelCode: 'R6',
+    category: 'dairy',
+    name: 'R6 · Imperial Dairy Sanctuary',
+    subtitle: '150 Daily Orders • RM 8.00 / Order',
+    dailyRate: 3.7,
+    minAmount: 32400,
+    durationDays: 365,
+    maxRounds: 150,
+    taskReward: 8.0,
+    stockLabel: '150 Goats (Imperial Dairy Flock)',
+    bonus: '30d: RM 36,000 • 365d: RM 438,000',
+    featured: false,
+    enabled: true,
+    logoSrc: LOGOS.brightCrownCrest,
+  },
+  {
+    id: 'r7',
+    levelCode: 'R7',
+    category: 'dairy',
+    name: 'R7 · Sultanate Herd Pavilion',
+    subtitle: '250 Daily Orders • RM 10.00 / Order',
+    dailyRate: 3.85,
+    minAmount: 65000,
+    durationDays: 365,
+    maxRounds: 250,
+    taskReward: 10.0,
+    stockLabel: '250 Goats (Pedigree Pavilion)',
+    bonus: '30d: RM 75,000 • 365d: RM 912,500',
+    featured: false,
+    enabled: true,
+    logoSrc: LOGOS.rubyRoyalCrest,
+  },
+  {
+    id: 'r8',
+    levelCode: 'R8',
+    category: 'dairy',
+    name: 'R8 · Grand Royal Ranch',
+    subtitle: '400 Daily Orders • RM 13.00 / Order',
+    dailyRate: 4.0,
+    minAmount: 130000,
+    durationDays: 365,
+    maxRounds: 400,
+    taskReward: 13.0,
+    stockLabel: '400 Goats (National Supply Ranch)',
+    bonus: '30d: RM 156,000 • 365d: RM 1,898,000',
+    featured: false,
+    enabled: true,
+    logoSrc: LOGOS.emeraldCrown,
+  },
+  {
+    id: 'r9',
+    levelCode: 'R9',
+    category: 'dairy',
+    name: 'R9 · Supreme Crown Dominion',
+    subtitle: '600 Daily Orders • RM 18.00 / Order',
+    dailyRate: 4.17,
+    minAmount: 259200,
+    durationDays: 365,
+    maxRounds: 600,
+    taskReward: 18.0,
+    stockLabel: '600 Goats (Executive Dominion)',
+    bonus: '30d: RM 324,000 • 365d: RM 3,942,000',
+    featured: true,
+    enabled: true,
+    logoSrc: LOGOS.darkGreenGold,
+  },
+  {
     id: 'g1',
+    levelCode: 'G1',
     category: 'breeding',
     name: 'Breeding G1: Boer Kid Rearing',
     subtitle: 'High-demand meat goat batch',
-    dailyRate: 0.38,
-    minAmount: 400,
+    dailyRate: 3.0,
+    minAmount: 450,
     durationDays: 60,
-    maxRounds: 3,
-    taskReward: 1.2,
+    maxRounds: 10,
+    taskReward: 1.5,
     stockLabel: '10 Goats (Boer Kid Batch)',
     featured: false,
     enabled: true,
@@ -309,14 +532,15 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
   },
   {
     id: 'g2',
+    levelCode: 'G2',
     category: 'breeding',
     name: 'Breeding G2: Royal Boer Flock',
     subtitle: 'Prosperous pedigree goat breeding',
-    dailyRate: 0.52,
-    minAmount: 1800,
+    dailyRate: 3.33,
+    minAmount: 1350,
     durationDays: 150,
-    maxRounds: 5,
-    taskReward: 2.2,
+    maxRounds: 20,
+    taskReward: 2.25,
     stockLabel: '30 Goats (22 Boer & 8 Jamnapari)',
     bonus: '+1.5% Flock Bonus',
     featured: true,
@@ -325,13 +549,14 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
   },
   {
     id: 'g3',
+    levelCode: 'G3',
     category: 'breeding',
     name: 'Breeding G3: Imperial Goat Reserve',
     subtitle: 'Full commercial breeding pasture',
-    dailyRate: 0.64,
-    minAmount: 5000,
+    dailyRate: 3.57,
+    minAmount: 4480,
     durationDays: 300,
-    maxRounds: 8,
+    maxRounds: 40,
     taskReward: 4.0,
     stockLabel: '55 Goats (Pedigree Breeding Reserve)',
     featured: false,

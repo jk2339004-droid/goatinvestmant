@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ShieldCheck,
@@ -22,7 +22,14 @@ import {
   Upload,
   Copy,
   MessageCircle,
-  Send
+  Send,
+  Users,
+  Ban,
+  UserPlus,
+  UserCheck,
+  Search,
+  CheckCircle2,
+  AlertTriangle
 } from 'lucide-react';
 import {
   SiteConfig,
@@ -33,6 +40,8 @@ import {
   PaymentGateway,
   GatewayProvider,
   SupportChatMessage,
+  UserProfile,
+  ManagedUser,
   LOGO_OPTIONS,
   LOGOS
 } from '../types/rgf';
@@ -60,14 +69,25 @@ interface AdminPanelProps {
   feedingRoundsDone: number;
   transactions: WalletTransaction[];
   supportMessages: SupportChatMessage[];
-  onAdminSendSupportReply: (text: string) => void;
-  onMarkSupportReadByAdmin: () => void;
-  onClearSupportChat: () => void;
-  onAdminCreditDebit: (amount: number, mode: 'credit' | 'debit') => void;
+  onAdminSendSupportReply: (userId: string, text: string) => void;
+  onMarkSupportReadByAdmin: (userId?: string) => void;
+  onClearSupportChat: (userId?: string) => void;
+  onAdminCreditDebit: (amount: number, mode: 'credit' | 'debit', userId?: string) => void;
   onAdminAssignPlan: (planId: string | null) => void;
   onAdminResetUserToZero: () => void;
   onAdminResetDailyProgress: () => void;
   onResetAllDefaults: () => void;
+  userProfile?: UserProfile;
+  managedUsers: ManagedUser[];
+  onAdminToggleBanUser: (userId: string, reason?: string) => void;
+  onAdminDeleteUser: (userId: string) => void;
+  onAdminCreateUser: (
+    fullName: string,
+    email: string,
+    phone: string,
+    initialBalance: number
+  ) => void;
+  onAdminSwitchActiveUser: (userId: string) => void;
   onClose: () => void;
   showToast: (msg: string) => void;
 }
@@ -100,11 +120,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAdminResetUserToZero,
   onAdminResetDailyProgress,
   onResetAllDefaults,
+  userProfile,
+  managedUsers,
+  onAdminToggleBanUser,
+  onAdminDeleteUser,
+  onAdminCreateUser,
+  onAdminSwitchActiveUser,
   onClose,
   showToast
 }) => {
+  const activeSessionUserId = userProfile?.memberId || managedUsers[0]?.id || 'RGF-5647';
   const [activeTab, setActiveTab] = useState<AdminTab>('system');
   const [adminBalanceInput, setAdminBalanceInput] = useState<string>('500');
+  const [selectedUserId, setSelectedUserId] = useState<string>(activeSessionUserId);
+  const [selectedChatUserId, setSelectedChatUserId] = useState<string>(activeSessionUserId);
+  const [userSearch, setUserSearch] = useState<string>('');
+  const [showAddUserForm, setShowAddUserForm] = useState<boolean>(false);
+  const [newUserName, setNewUserName] = useState<string>('');
+  const [newUserEmail, setNewUserEmail] = useState<string>('');
+  const [newUserPhone, setNewUserPhone] = useState<string>('+60');
+  const [newUserBalance, setNewUserBalance] = useState<string>('0');
+  const [banningUserId, setBanningUserId] = useState<string | null>(null);
+  const [banReasonInput, setBanReasonInput] = useState<string>('');
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+
   const [showAdminPass, setShowAdminPass] = useState<boolean>(true);
   const [adminChatInput, setAdminChatInput] = useState<string>('');
 
@@ -124,6 +163,117 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const pendingRequests = requests.filter((r) => r.status === 'pending');
   const activePlan = tiers.find((t) => t.id === activePlanId) || null;
   const adminUrl = typeof window !== 'undefined' ? `${window.location.origin}/admin` : '/admin';
+
+  const totalUnreadSupport = supportMessages.filter(
+    (m) => m.sender === 'user' && !m.readByAdmin
+  ).length;
+
+  const effectiveSelectedUserId = useMemo(() => {
+    if (managedUsers.some((u) => u.id === selectedUserId)) return selectedUserId;
+    return managedUsers[0]?.id || activeSessionUserId;
+  }, [managedUsers, selectedUserId, activeSessionUserId]);
+
+  const selectedManagedUser =
+    managedUsers.find((u) => u.id === effectiveSelectedUserId) || managedUsers[0] || null;
+
+  const chatThreadUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    managedUsers.forEach((u) => ids.add(u.id));
+    supportMessages.forEach((m) => {
+      ids.add(m.userId || activeSessionUserId);
+    });
+    return Array.from(ids);
+  }, [managedUsers, supportMessages, activeSessionUserId]);
+
+  const effectiveChatUserId = useMemo(() => {
+    if (chatThreadUserIds.includes(selectedChatUserId)) return selectedChatUserId;
+    return chatThreadUserIds[0] || activeSessionUserId;
+  }, [chatThreadUserIds, selectedChatUserId, activeSessionUserId]);
+
+  const activeThreadMessages = useMemo(
+    () =>
+      supportMessages.filter(
+        (m) => (m.userId || activeSessionUserId) === effectiveChatUserId
+      ),
+    [supportMessages, activeSessionUserId, effectiveChatUserId]
+  );
+
+  const activeChatUser =
+    managedUsers.find((u) => u.id === effectiveChatUserId) || null;
+
+  const filteredManagedUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return managedUsers;
+    return managedUsers.filter(
+      (u) =>
+        u.id.toLowerCase().includes(q) ||
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.phone.toLowerCase().includes(q)
+    );
+  }, [managedUsers, userSearch]);
+
+  const adminNavTabs = [
+    {
+      id: 'system' as const,
+      label: 'Rules & Access',
+      step: 1,
+      desc: 'Rules, Min Deposit & Credentials',
+      icon: Sliders
+    },
+    {
+      id: 'gateways' as const,
+      label: `Gateways & QR (${gateways.length})`,
+      step: 2,
+      desc: 'DuitNow / TNG QR & EMVCo',
+      icon: QrCode
+    },
+    {
+      id: 'plans' as const,
+      label: `Plans (${tiers.length})`,
+      step: 3,
+      desc: 'Packages, Daily Tasks & Yield',
+      icon: Layers
+    },
+    {
+      id: 'finance' as const,
+      label:
+        pendingRequests.length > 0
+          ? `Users & Finance (${pendingRequests.length})`
+          : `Users & Finance (${managedUsers.length})`,
+      step: 4,
+      desc: 'Deposits, Balances, Ban & Delete',
+      icon: Users
+    },
+    {
+      id: 'tasks' as const,
+      label: `Tasks (${ranchTasks.length})`,
+      step: 5,
+      desc: 'Working Hall Tasks & Photos',
+      icon: ClipboardCheck
+    },
+    {
+      id: 'support' as const,
+      label: totalUnreadSupport > 0 ? `Live Chat (${totalUnreadSupport})` : 'Live Chat',
+      step: 6,
+      desc: 'Personal 1-on-1 User Support',
+      icon: MessageCircle
+    },
+    {
+      id: 'cms' as const,
+      label: 'Frontend CMS',
+      step: 7,
+      desc: 'Banner, Headlines & Instructions',
+      icon: Globe
+    }
+  ];
+
+  const handleTabSelect = (tabId: AdminTab) => {
+    setActiveTab(tabId);
+    if (tabId === 'support') {
+      onMarkSupportReadByAdmin(effectiveChatUserId);
+    }
+  };
 
   const updateConfig = <K extends keyof SiteConfig>(key: K, value: SiteConfig[K]) => {
     setSiteConfig((prev) => ({ ...prev, [key]: value }));
@@ -252,80 +402,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     showToast('Exported site, gateways & plan configuration JSON.');
   };
 
+  const currentTabMeta = adminNavTabs.find((t) => t.id === activeTab) || adminNavTabs[0];
+
   return (
-    <div className="min-h-screen bg-[#eef3ec] text-[#132a1c]">
-      {/* Top Admin Header */}
+    <div className="min-h-screen bg-[#eef3ec] text-[#132a1c] overflow-x-hidden">
+      {/* Responsive Sticky Top Admin Header (Mobile + PC) */}
       <header className="sticky top-0 z-30 bg-[#14532d] text-white border-b border-[#0f3f22] shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img
               src={LOGOS.darkGreenGold}
               alt="RGF Admin"
-              className="w-10 h-10 rounded-full object-cover border-2 border-amber-300 shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover border-2 border-amber-300 shrink-0"
             />
             <div className="min-w-0">
-              <h1 className="text-[15px] font-extrabold tracking-tight leading-tight truncate">
+              <h1 className="text-[14px] sm:text-base font-extrabold tracking-tight leading-tight truncate">
                 RGF Admin Control Center
               </h1>
-              <p className="text-[11px] text-emerald-100/85 truncate">
-                Basic to Advanced Frontend CMS, Plans &amp; Deposit Rules
+              <p className="text-[10.5px] sm:text-xs text-emerald-100/85 truncate">
+                Responsive Mobile &amp; PC Console · {managedUsers.length} Users ·{' '}
+                {pendingRequests.length} Pending · {totalUnreadSupport} Unread Chat
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-white text-[#14532d] hover:bg-[#dcfce7] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Site</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0b381d] border border-[#1f6a3b] text-[11px] font-bold text-emerald-100">
+              <span className="w-2 h-2 rounded-full bg-[#4ade80]" />
+              Preview: {activeSessionUserId}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 sm:px-3.5 py-2 rounded-xl bg-white text-[#14532d] hover:bg-[#dcfce7] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Back to Site</span>
+              <span className="sm:hidden">Site</span>
+            </button>
+          </div>
         </div>
 
-        {/* Admin Navigation Tabs */}
-        <div className="max-w-5xl mx-auto px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-          {[
-            { id: 'system' as const, label: 'Rules & Access', icon: Sliders },
-            { id: 'gateways' as const, label: `Gateways & QR (${gateways.length})`, icon: QrCode },
-            { id: 'plans' as const, label: `Plans (${tiers.length})`, icon: Layers },
-            {
-              id: 'finance' as const,
-              label:
-                pendingRequests.length > 0
-                  ? `Deposits & Users (${pendingRequests.length})`
-                  : 'Deposits & Users',
-              icon: Wallet
-            },
-            { id: 'tasks' as const, label: `Tasks (${ranchTasks.length})`, icon: ClipboardCheck },
-            {
-              id: 'support' as const,
-              label: (() => {
-                const unread = supportMessages.filter(
-                  (m) => m.sender === 'user' && !m.readByAdmin
-                ).length;
-                return unread > 0 ? `Live Chat (${unread})` : 'Live Chat';
-              })(),
-              icon: MessageCircle
-            },
-            { id: 'cms' as const, label: 'Frontend CMS', icon: Globe }
-          ].map((tab) => {
+        {/* Mobile / Tablet Horizontal Scroll Tabs (Hidden on lg Desktop where Left Sidebar shows) */}
+        <div className="lg:hidden border-t border-[#0f4424] bg-[#124a28] px-3 py-2 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+          {adminNavTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  if (tab.id === 'support') {
-                    onMarkSupportReadByAdmin();
-                  }
-                }}
-                className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                onClick={() => handleTabSelect(tab.id)}
+                className={`px-3 py-2 rounded-xl text-[11.5px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
                   active
                     ? 'bg-white text-[#14532d] shadow-xs'
-                    : 'bg-[#0f3f22]/70 text-emerald-100 hover:bg-[#0f3f22]'
+                    : 'bg-[#0b381d]/80 text-emerald-100 hover:bg-[#0f3f22]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -334,70 +465,117 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             );
           })}
         </div>
-
-        {/* Step-by-Step Navigation Bar */}
-        <div className="bg-[#0b381d] border-t border-[#0f4424] px-4 py-2 flex items-center justify-between text-[11px] overflow-x-auto scrollbar-none">
-          <div className="flex items-center gap-2 text-emerald-100 font-semibold whitespace-nowrap">
-            <span className="bg-[#16a34a] text-white font-extrabold px-1.5 py-0.5 rounded text-[10px]">
-              STEP {activeTab === 'system' ? '1' : activeTab === 'gateways' ? '2' : activeTab === 'plans' ? '3' : activeTab === 'finance' ? '4' : activeTab === 'tasks' ? '5' : activeTab === 'support' ? '6' : '7'} of 7
-            </span>
-            <span>
-              {activeTab === 'system' && '1. Setup Rules & Access (Min Deposit & Gating)'}
-              {activeTab === 'gateways' && '2. Manage DuitNow / TNG QR Gateways & EMVCo Auto-Amount'}
-              {activeTab === 'plans' && '3. Configure Ranch Investment Plans, Daily Tasks & Payouts'}
-              {activeTab === 'finance' && '4. Review Pending Deposits & Withdrawals / User Control'}
-              {activeTab === 'tasks' && '5. Manage Working Hall Tasks & Goat Photos'}
-              {activeTab === 'support' && '6. Real-Time Live Support Chat with User'}
-              {activeTab === 'cms' && '7. Edit Frontend CMS Text, Banner & Branding'}
-            </span>
-          </div>
-          <div className="hidden sm:flex items-center gap-1 text-[10px] text-emerald-200/80">
-            <span>Click any tab above to control step-by-step</span>
-          </div>
-        </div>
       </header>
 
-      {/* Main Content Container */}
-      <main className="max-w-5xl mx-auto p-4 pb-16 space-y-4">
-        {/* Live KPI Strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
-            <span className="text-[11px] text-[#5c7264] font-semibold block">User Wallet</span>
-            <strong className="text-lg font-extrabold text-[#132a1c] tabular-nums">
-              RM {walletBalance.toFixed(2)}
-            </strong>
-            <span className="text-[10.5px] text-[#4b6355] block mt-0.5">
-              {hasDeposited ? 'Deposit Verified' : 'No Deposit Yet'}
+      {/* Responsive Desktop Sidebar + Main Workspace Container */}
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 lg:py-6 flex flex-col lg:flex-row gap-5 items-start">
+        {/* Desktop Sticky Left Sidebar Navigation */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 shrink-0 sticky top-20 bg-white border border-[#cde0d1] rounded-2xl p-3 space-y-1.5 shadow-xs">
+          <div className="px-2.5 py-2 border-b border-[#e4ece6] mb-1">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#15803d]">
+              Admin Modules
+            </p>
+            <p className="text-[11px] text-[#5c7264] mt-0.5">
+              Hidden from all user pages
+            </p>
+          </div>
+          {adminNavTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabSelect(tab.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-xl flex items-start gap-2.5 transition ${
+                  active
+                    ? 'bg-[#14532d] text-white shadow-xs'
+                    : 'text-[#132a1c] hover:bg-[#edf6ef]'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    active ? 'text-emerald-200' : 'text-[#15803d]'
+                  }`}
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="text-xs font-extrabold block truncate">{tab.label}</span>
+                  <span
+                    className={`text-[10px] block truncate ${
+                      active ? 'text-emerald-100/85' : 'text-[#5c7264]'
+                    }`}
+                  >
+                    {tab.desc}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Main Content Container */}
+        <main className="flex-1 min-w-0 w-full pb-16 space-y-4">
+          {/* Active Step Header Bar */}
+          <div className="bg-white border border-[#cde0d1] rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="bg-[#16a34a] text-white font-extrabold px-2 py-0.5 rounded-lg text-[10px] shrink-0">
+                STEP {currentTabMeta.step} OF 7
+              </span>
+              <span className="text-xs font-extrabold text-[#132a1c] truncate">
+                {currentTabMeta.desc}
+              </span>
+            </div>
+            <span className="text-[11px] font-semibold text-[#5c7264]">
+              Active Preview User: <strong className="text-[#14532d]">{activeSessionUserId}</strong>
             </span>
           </div>
-          <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
-            <span className="text-[11px] text-[#5c7264] font-semibold block">Active Plan</span>
-            <strong className="text-sm font-extrabold text-[#14532d] block truncate mt-0.5">
-              {activePlan ? activePlan.name : 'None (Locked)'}
-            </strong>
-            <span className="text-[10.5px] text-[#4b6355] block mt-0.5 tabular-nums">
-              Assets: RM {livestockValue.toLocaleString()}
-            </span>
+
+          {/* Responsive Live KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
+              <span className="text-[11px] text-[#5c7264] font-semibold block">
+                Active User Wallet
+              </span>
+              <strong className="text-base sm:text-lg font-extrabold text-[#132a1c] tabular-nums">
+                RM {walletBalance.toFixed(2)}
+              </strong>
+              <span className="text-[10.5px] text-[#4b6355] block mt-0.5">
+                {hasDeposited ? 'Deposit Verified' : 'No Deposit Yet'}
+              </span>
+            </div>
+            <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
+              <span className="text-[11px] text-[#5c7264] font-semibold block">
+                Registered Users
+              </span>
+              <strong className="text-base sm:text-lg font-extrabold text-[#14532d] tabular-nums">
+                {managedUsers.length}
+              </strong>
+              <span className="text-[10.5px] text-[#4b6355] block mt-0.5 truncate">
+                {managedUsers.filter((u) => u.status === 'banned').length} Banned ·{' '}
+                {activePlan ? activePlan.name : 'No Plan'}
+              </span>
+            </div>
+            <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
+              <span className="text-[11px] text-[#5c7264] font-semibold block">Pending Queue</span>
+              <strong className="text-base sm:text-lg font-extrabold text-[#b45309] tabular-nums">
+                {pendingRequests.length}
+              </strong>
+              <span className="text-[10.5px] text-[#4b6355] block mt-0.5">
+                Deposits / Withdrawals
+              </span>
+            </div>
+            <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
+              <span className="text-[11px] text-[#5c7264] font-semibold block">
+                Session Earnings
+              </span>
+              <strong className="text-base sm:text-lg font-extrabold text-[#15803d] tabular-nums">
+                RM {totalEarnings.toFixed(2)}
+              </strong>
+              <span className="text-[10.5px] text-[#4b6355] block mt-0.5 tabular-nums">
+                Rounds: {feedingRoundsDone} · Assets RM {livestockValue.toLocaleString()}
+              </span>
+            </div>
           </div>
-          <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
-            <span className="text-[11px] text-[#5c7264] font-semibold block">Pending Queue</span>
-            <strong className="text-lg font-extrabold text-[#b45309] tabular-nums">
-              {pendingRequests.length}
-            </strong>
-            <span className="text-[10.5px] text-[#4b6355] block mt-0.5">
-              Deposits / Withdrawals
-            </span>
-          </div>
-          <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5">
-            <span className="text-[11px] text-[#5c7264] font-semibold block">Total User Earnings</span>
-            <strong className="text-lg font-extrabold text-[#15803d] tabular-nums">
-              RM {totalEarnings.toFixed(2)}
-            </strong>
-            <span className="text-[10.5px] text-[#4b6355] block mt-0.5 tabular-nums">
-              Rounds Today: {feedingRoundsDone}
-            </span>
-          </div>
-        </div>
 
         {/* ==================== TAB 1: RULES & SYSTEM ==================== */}
         {activeTab === 'system' && (
@@ -1085,10 +1263,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <label className="font-bold text-[#3f5949] block mb-1">Min Invest (RM)</label>
                     <input
                       type="number"
-                      min={1}
+                      min={0}
                       value={editingPlan.minAmount}
                       onChange={(e) =>
-                        setEditingPlan({ ...editingPlan, minAmount: Number(e.target.value) || 0 })
+                        setEditingPlan({ ...editingPlan, minAmount: Math.max(0, Number(e.target.value) || 0) })
                       }
                       className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] tabular-nums font-bold"
                     />
@@ -1124,7 +1302,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <input
                       type="number"
                       min={1}
-                      max={200}
+                      max={1000}
                       value={editingPlan.maxRounds}
                       onChange={(e) =>
                         setEditingPlan({ ...editingPlan, maxRounds: Math.max(1, Number(e.target.value) || 1) })
@@ -1294,168 +1472,570 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         )}
 
-        {/* ==================== TAB 3: DEPOSITS, WITHDRAWALS & USERS ==================== */}
+        {/* ==================== TAB 4: DEPOSITS, WITHDRAWALS & MULTI-USER CONTROL ==================== */}
         {activeTab === 'finance' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Deposit & Withdrawal Approval Queue */}
-            <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3">
-              <h2 className="text-sm font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2.5">
-                Deposit &amp; Withdrawal Queue ({requests.length})
-              </h2>
+          <div className="space-y-4">
+            {/* Multi-User Directory & Add User Bar */}
+            <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e4ece6] pb-3">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#132a1c] flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#16a34a]" />
+                    <span>All Users Directory &amp; Account Control ({managedUsers.length})</span>
+                  </h2>
+                  <p className="text-[11px] text-[#5c7264] mt-0.5">
+                    Add users, adjust RM balance, ban/unban accounts, delete users, or jump to 1-on-1 Live Chat.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#5c7264] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Search ID, name, phone..."
+                      className="pl-8 pr-3 py-1.5 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs w-44 sm:w-52 outline-none focus:border-[#16a34a]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddUserForm((prev) => !prev)}
+                    className="px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{showAddUserForm ? 'Close Form' : 'Add User'}</span>
+                  </button>
+                </div>
+              </div>
 
-              {requests.length === 0 ? (
-                <p className="text-xs text-[#5c7264] py-4 text-center">
-                  No deposit or withdrawal requests yet.
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                  {requests.map((req) => (
+              {showAddUserForm && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newUserName.trim()) {
+                      showToast('Please enter user full name.');
+                      return;
+                    }
+                    onAdminCreateUser(
+                      newUserName.trim(),
+                      newUserEmail.trim(),
+                      newUserPhone.trim(),
+                      Math.max(0, Number(newUserBalance) || 0)
+                    );
+                    setNewUserName('');
+                    setNewUserEmail('');
+                    setNewUserPhone('+60');
+                    setNewUserBalance('0');
+                    setShowAddUserForm(false);
+                  }}
+                  className="bg-[#f7f9f5] border border-[#b8dfc0] rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs items-end"
+                >
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Full Name</label>
+                    <input
+                      type="text"
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                      placeholder="Ahmad Faizal"
+                      className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Email (Optional)</label>
+                    <input
+                      type="email"
+                      value={newUserEmail}
+                      onChange={(e) => setNewUserEmail(e.target.value)}
+                      placeholder="user@email.com"
+                      className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Phone</label>
+                    <input
+                      type="text"
+                      value={newUserPhone}
+                      onChange={(e) => setNewUserPhone(e.target.value)}
+                      placeholder="+60123456789"
+                      className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Start Balance (RM)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newUserBalance}
+                      onChange={(e) => setNewUserBalance(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white font-bold tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Create User</span>
+                  </button>
+                </form>
+              )}
+
+              {/* User Cards Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {filteredManagedUsers.map((u) => {
+                  const isActiveSession = u.id === activeSessionUserId;
+                  const isSelected = u.id === effectiveSelectedUserId;
+                  const isBanned = u.status === 'banned';
+                  const uPlan = tiers.find((t) => t.id === u.activePlanId);
+                  const unreadFromUser = supportMessages.filter(
+                    (m) =>
+                      m.sender === 'user' &&
+                      !m.readByAdmin &&
+                      (m.userId || activeSessionUserId) === u.id
+                  ).length;
+
+                  return (
                     <div
-                      key={req.id}
-                      className="border border-[#dce6de] rounded-xl p-3 flex items-center justify-between gap-2 text-xs"
+                      key={u.id}
+                      className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                        isBanned
+                          ? 'bg-[#fef2f2] border-[#fecaca]'
+                          : isSelected
+                          ? 'bg-[#edf6ef] border-[#16a34a]'
+                          : 'bg-[#f7f9f5] border-[#dce6de]'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <p className="font-extrabold text-[#132a1c]">
-                          {req.type === 'deposit' ? 'Deposit' : 'Withdraw'} · RM {req.amount.toFixed(2)}
-                        </p>
-                        <p className="text-[10.5px] text-[#5c7264] truncate">
-                          {req.userId} · {req.method} · {req.date}
-                        </p>
-                        {req.reference && (
-                          <p className="text-[10px] font-mono text-[#14532d] truncate">
-                            Ref: {req.reference}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-xs font-extrabold text-[#14532d]">
+                              {u.id}
+                            </span>
+                            {isActiveSession && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#14532d] text-white text-[9.5px] font-extrabold">
+                                LIVE PREVIEW
+                              </span>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase ${
+                                isBanned
+                                  ? 'bg-[#dc2626] text-white'
+                                  : 'bg-[#dcfce7] text-[#15803d]'
+                              }`}
+                            >
+                              {isBanned ? 'BANNED' : 'ACTIVE'}
+                            </span>
+                          </div>
+                          <p className="text-xs font-extrabold text-[#132a1c] truncate mt-1">
+                            {u.fullName}
                           </p>
-                        )}
-                        <span
-                          className={`text-[10px] font-bold inline-block mt-1 ${
-                            req.status === 'approved'
-                              ? 'text-[#15803d]'
-                              : req.status === 'rejected'
-                              ? 'text-[#b91c1c]'
-                              : 'text-[#b45309]'
-                          }`}
-                        >
-                          Status: {req.status.toUpperCase()}
+                          <p className="text-[10.5px] text-[#5c7264] truncate">
+                            {u.phone || '+60'} · {u.email || 'No email'}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0 tabular-nums">
+                          <span className="text-[10px] text-[#5c7264] block font-semibold">
+                            Balance
+                          </span>
+                          <strong className="text-sm font-extrabold text-[#132a1c]">
+                            RM {u.walletBalance.toFixed(2)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10.5px] text-[#3f5949] bg-white/80 rounded-xl px-2.5 py-1.5 border border-[#e4ece6] tabular-nums">
+                        <span className="truncate">
+                          Plan: <strong>{uPlan ? uPlan.name : 'None'}</strong>
+                        </span>
+                        <span className="shrink-0">
+                          Earned: <strong>RM {u.totalEarnings.toFixed(2)}</strong>
                         </span>
                       </div>
 
-                      {req.status === 'pending' && (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onApproveRequest(req.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white font-bold text-[11px]"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onRejectRequest(req.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#fee2e2] hover:bg-[#fecaca] text-[#991b1b] font-bold text-[11px]"
-                          >
-                            Reject
-                          </button>
+                      {isBanned && u.banReason && (
+                        <p className="text-[10.5px] text-[#991b1b] font-semibold bg-white/80 rounded-lg px-2 py-1 border border-[#fecaca]">
+                          Reason: {u.banReason}
+                        </p>
+                      )}
+
+                      {banningUserId === u.id && !isBanned && (
+                        <div className="bg-white border border-[#fecaca] rounded-xl p-2 space-y-1.5 text-xs">
+                          <input
+                            type="text"
+                            value={banReasonInput}
+                            onChange={(e) => setBanReasonInput(e.target.value)}
+                            placeholder="Optional ban reason (e.g. Policy violation)"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#fecaca] text-[11px]"
+                          />
+                          <div className="flex gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBanningUserId(null);
+                                setBanReasonInput('');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#f3f4f6] text-[10.5px] font-bold"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onAdminToggleBanUser(u.id, banReasonInput.trim() || undefined);
+                                setBanningUserId(null);
+                                setBanReasonInput('');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#dc2626] text-white text-[10.5px] font-extrabold"
+                            >
+                              Confirm Ban
+                            </button>
+                          </div>
                         </div>
                       )}
+
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserId(u.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 ${
+                            isSelected
+                              ? 'bg-[#14532d] text-white'
+                              : 'bg-white border border-[#cde0d1] text-[#14532d]'
+                          }`}
+                        >
+                          <Wallet className="w-3 h-3" />
+                          <span>Balance</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedChatUserId(u.id);
+                            setActiveTab('support');
+                            onMarkSupportReadByAdmin(u.id);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-[#cde0d1] text-[#14532d] text-[10.5px] font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>Chat{unreadFromUser > 0 ? ` (${unreadFromUser})` : ''}</span>
+                        </button>
+
+                        {!isActiveSession && (
+                          <button
+                            type="button"
+                            onClick={() => onAdminSwitchActiveUser(u.id)}
+                            className="px-2.5 py-1 rounded-lg bg-[#e0f2fe] text-[#0369a1] text-[10.5px] font-bold inline-flex items-center gap-1"
+                          >
+                            <UserCheck className="w-3 h-3" />
+                            <span>Preview</span>
+                          </button>
+                        )}
+
+                        {isBanned ? (
+                          <button
+                            type="button"
+                            onClick={() => onAdminToggleBanUser(u.id)}
+                            className="px-2.5 py-1 rounded-lg bg-[#dcfce7] text-[#15803d] text-[10.5px] font-bold inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Unban</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBanningUserId(u.id);
+                              setBanReasonInput('');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#fee2e2] text-[#b91c1c] text-[10.5px] font-bold inline-flex items-center gap-1"
+                          >
+                            <Ban className="w-3 h-3" />
+                            <span>Ban</span>
+                          </button>
+                        )}
+
+                        {confirmDeleteUserId === u.id ? (
+                          <div className="flex items-center gap-1 ml-auto">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onAdminDeleteUser(u.id);
+                                setConfirmDeleteUserId(null);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#dc2626] text-white text-[10.5px] font-extrabold"
+                            >
+                              Delete?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUserId(null)}
+                              className="px-2 py-1 rounded-lg bg-white border border-[#cde0d1] text-[10.5px] font-bold"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUserId(u.id)}
+                            aria-label={`Delete user ${u.id}`}
+                            className="px-2 py-1 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-[10.5px] font-bold inline-flex items-center gap-1 ml-auto"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Direct User Account Control */}
-            <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
-              <h2 className="text-sm font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2.5">
-                User Account Control (ID: RGF-5647)
-              </h2>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Deposit & Withdrawal Approval Queue */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3">
+                <h2 className="text-sm font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2.5">
+                  Deposit &amp; Withdrawal Queue ({requests.length})
+                </h2>
 
-              <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3 space-y-1 text-xs tabular-nums">
-                <p>
-                  Wallet Balance: <strong>RM {walletBalance.toFixed(2)}</strong>
-                </p>
-                <p>
-                  Deposit Verified: <strong>{hasDeposited ? 'Yes' : 'No (Locked)'}</strong>
-                </p>
-                <p>
-                  Active Plan: <strong>{activePlan ? activePlan.name : 'None'}</strong>
-                </p>
+                {requests.length === 0 ? (
+                  <p className="text-xs text-[#5c7264] py-4 text-center">
+                    No deposit or withdrawal requests yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                    {requests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="border border-[#dce6de] rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-extrabold text-[#132a1c]">
+                            {req.type === 'deposit' ? 'Deposit' : 'Withdraw'} · RM{' '}
+                            {req.amount.toFixed(2)}
+                          </p>
+                          <p className="text-[10.5px] text-[#5c7264] truncate">
+                            {req.userId} · {req.method} · {req.date}
+                          </p>
+                          {req.reference && (
+                            <p className="text-[10px] font-mono text-[#14532d] truncate">
+                              Ref: {req.reference}
+                            </p>
+                          )}
+                          <span
+                            className={`text-[10px] font-bold inline-block mt-1 ${
+                              req.status === 'approved'
+                                ? 'text-[#15803d]'
+                                : req.status === 'rejected'
+                                ? 'text-[#b91c1c]'
+                                : 'text-[#b45309]'
+                            }`}
+                          >
+                            Status: {req.status.toUpperCase()}
+                          </span>
+                        </div>
+
+                        {req.status === 'pending' && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onApproveRequest(req.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white font-bold text-[11px]"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRejectRequest(req.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#fee2e2] hover:bg-[#fecaca] text-[#991b1b] font-bold text-[11px]"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-2 text-xs">
-                <label className="font-bold text-[#3f5949] block">Manual Balance Credit / Debit (RM)</label>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    value={adminBalanceInput}
-                    onChange={(e) => setAdminBalanceInput(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onAdminCreditDebit(Number(adminBalanceInput) || 0, 'credit')}
-                    className="px-3 py-2 rounded-xl bg-[#16a34a] text-white font-bold"
+              {/* Selected User Balance & Active Session Plan Control */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[#e4ece6] pb-2.5">
+                  <h2 className="text-sm font-extrabold text-[#132a1c]">
+                    Balance &amp; Plan Control
+                  </h2>
+                  <select
+                    value={effectiveSelectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-extrabold text-[#14532d]"
                   >
-                    + Credit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAdminCreditDebit(Number(adminBalanceInput) || 0, 'debit')}
-                    className="px-3 py-2 rounded-xl bg-[#ea580c] text-white font-bold"
-                  >
-                    - Debit
-                  </button>
+                    {managedUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.id} · {u.fullName}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              </div>
 
-              <div className="space-y-2 text-xs">
-                <label className="font-bold text-[#3f5949] block">Assign or Revoke Active Plan</label>
-                <select
-                  value={activePlanId || ''}
-                  onChange={(e) => onAdminAssignPlan(e.target.value || null)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold"
-                >
-                  <option value="">-- No Active Plan (Locked) --</option>
-                  {tiers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} (Min RM {t.minAmount})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={onAdminResetDailyProgress}
-                  className="px-3 py-2 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-xs font-bold inline-flex items-center gap-1"
-                >
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span>Reset Today&apos;s Tasks</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onAdminResetUserToZero}
-                  className="px-3 py-2 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-xs font-bold inline-flex items-center gap-1"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Reset User to RM 0 (No Deposit)</span>
-                </button>
-              </div>
-
-              {transactions.length > 0 && (
-                <div className="pt-2 border-t border-[#e4ece6] space-y-1">
-                  <p className="text-[11px] font-bold text-[#5c7264]">Recent Ledger Entries</p>
-                  {transactions.slice(0, 3).map((tx) => (
-                    <div key={tx.id} className="flex justify-between text-[11px] tabular-nums">
-                      <span className="truncate text-[#3f5949]">
-                        {tx.type} · {tx.method}
+                {selectedManagedUser && (
+                  <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3 space-y-1 text-xs tabular-nums">
+                    <div className="flex items-center justify-between">
+                      <span>
+                        Selected User:{' '}
+                        <strong className="text-[#14532d]">
+                          {selectedManagedUser.fullName} ({selectedManagedUser.id})
+                        </strong>
                       </span>
-                      <strong className="text-[#132a1c] shrink-0">RM {tx.amount.toFixed(2)}</strong>
+                      <span
+                        className={`text-[10px] font-extrabold uppercase ${
+                          selectedManagedUser.status === 'banned'
+                            ? 'text-[#dc2626]'
+                            : 'text-[#15803d]'
+                        }`}
+                      >
+                        {selectedManagedUser.status}
+                      </span>
                     </div>
-                  ))}
+                    <p>
+                      Wallet Balance: <strong>RM {selectedManagedUser.walletBalance.toFixed(2)}</strong>
+                    </p>
+                    <p>
+                      Session Plan / Deposit:{' '}
+                      <strong>
+                        {selectedManagedUser.id === activeSessionUserId
+                          ? `${activePlan ? activePlan.name : 'None'} · ${
+                              hasDeposited ? 'Verified' : 'Locked'
+                            }`
+                          : 'Switch Preview to edit session plan'}
+                      </strong>
+                    </p>
+                    {selectedManagedUser.id === activeSessionUserId && userProfile && (
+                      <p>
+                        Bound Accounts:{' '}
+                        <strong>
+                          {userProfile.boundAccounts.length > 0
+                            ? userProfile.boundAccounts
+                                .map((b) => `${b.gatewayName} (${b.accountNumber})`)
+                                .join(', ')
+                            : 'None'}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-2 text-xs">
+                  <label className="font-bold text-[#3f5949] block">
+                    Credit / Debit Balance for {effectiveSelectedUserId} (RM)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      value={adminBalanceInput}
+                      onChange={(e) => setAdminBalanceInput(e.target.value)}
+                      className="flex-1 min-w-[110px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAdminCreditDebit(
+                          Number(adminBalanceInput) || 0,
+                          'credit',
+                          effectiveSelectedUserId
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white font-bold"
+                    >
+                      + Add Balance
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAdminCreditDebit(
+                          Number(adminBalanceInput) || 0,
+                          'debit',
+                          effectiveSelectedUserId
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold"
+                    >
+                      - Deduct
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[50, 150, 450, 1000, 5000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          onAdminCreditDebit(preset, 'credit', effectiveSelectedUserId)
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-[10.5px] font-bold hover:bg-[#dcfce7] tabular-nums"
+                      >
+                        +RM {preset.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
+
+                <div className="space-y-2 text-xs pt-1 border-t border-[#e4ece6]">
+                  <label className="font-bold text-[#3f5949] block">
+                    Assign Active Plan (Current Preview Session: {activeSessionUserId})
+                  </label>
+                  <select
+                    value={activePlanId || ''}
+                    onChange={(e) => onAdminAssignPlan(e.target.value || null)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold"
+                  >
+                    <option value="">-- No Active Plan (Locked) --</option>
+                    {tiers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} (Min RM {t.minAmount})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onAdminResetDailyProgress}
+                    className="px-3 py-2 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>Reset Today&apos;s Tasks</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAdminResetUserToZero}
+                    className="px-3 py-2 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Reset Session to RM 0</span>
+                  </button>
+                </div>
+
+                {transactions.length > 0 && (
+                  <div className="pt-2 border-t border-[#e4ece6] space-y-1">
+                    <p className="text-[11px] font-bold text-[#5c7264]">Recent Ledger Entries</p>
+                    {transactions.slice(0, 4).map((tx) => (
+                      <div key={tx.id} className="flex justify-between text-[11px] tabular-nums">
+                        <span className="truncate text-[#3f5949]">
+                          {tx.type} · {tx.method}
+                        </span>
+                        <strong className="text-[#132a1c] shrink-0">
+                          RM {tx.amount.toFixed(2)}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1667,54 +2247,190 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         )}
 
-        {/* ==================== TAB: DIRECT LIVE SUPPORT CHAT ==================== */}
+        {/* ==================== TAB 6: PERSONAL 1-ON-1 LIVE SUPPORT INBOX ==================== */}
         {activeTab === 'support' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2 bg-white border border-[#cde0d1] rounded-2xl overflow-hidden flex flex-col h-[500px]">
-              <div className="px-4 py-3 bg-[#edf6ef] border-b border-[#cde0d1] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a] animate-pulse" />
-                  <div>
-                    <h2 className="text-sm font-extrabold text-[#132a1c]">
-                      Live Support Desk · User RGF-5647
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Left Pane: User Threads / Who Sent SMS */}
+            <div className="lg:col-span-4 bg-white border border-[#cde0d1] rounded-2xl overflow-hidden flex flex-col max-h-[340px] lg:max-h-[580px]">
+              <div className="px-3.5 py-3 bg-[#edf6ef] border-b border-[#cde0d1] flex items-center justify-between">
+                <div>
+                  <h2 className="text-xs font-extrabold text-[#132a1c]">
+                    Personal User Inbox ({chatThreadUserIds.length})
+                  </h2>
+                  <p className="text-[10px] text-[#5c7264]">
+                    Select a user to read their SMS &amp; reply 1-on-1
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-[#edf3ee]">
+                {chatThreadUserIds.map((uid) => {
+                  const uObj = managedUsers.find((u) => u.id === uid);
+                  const msgs = supportMessages.filter(
+                    (m) => (m.userId || activeSessionUserId) === uid
+                  );
+                  const lastMsg = msgs[msgs.length - 1];
+                  const unreadCount = msgs.filter(
+                    (m) => m.sender === 'user' && !m.readByAdmin
+                  ).length;
+                  const isSelected = uid === effectiveChatUserId;
+
+                  return (
+                    <button
+                      key={uid}
+                      type="button"
+                      onClick={() => {
+                        setSelectedChatUserId(uid);
+                        onMarkSupportReadByAdmin(uid);
+                      }}
+                      className={`w-full text-left px-3.5 py-3 transition flex items-start justify-between gap-2 ${
+                        isSelected
+                          ? 'bg-[#14532d] text-white'
+                          : 'hover:bg-[#f7f9f5] text-[#132a1c]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-extrabold truncate">
+                            {uObj ? uObj.fullName : 'Member'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono font-bold ${
+                              isSelected ? 'text-emerald-200' : 'text-[#15803d]'
+                            }`}
+                          >
+                            {uid}
+                          </span>
+                          {uObj?.status === 'banned' && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#dc2626] text-white text-[9px] font-extrabold">
+                              BANNED
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`text-[11px] truncate mt-1 ${
+                            isSelected ? 'text-emerald-100/90' : 'text-[#5c7264]'
+                          }`}
+                        >
+                          {lastMsg
+                            ? `${lastMsg.sender === 'admin' ? 'You: ' : ''}${lastMsg.text}`
+                            : 'No messages yet'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`text-[9.5px] ${
+                            isSelected ? 'text-emerald-200' : 'text-[#5c7264]'
+                          }`}
+                        >
+                          {lastMsg?.timestamp || ''}
+                        </span>
+                        {unreadCount > 0 && (
+                          <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#dc2626] text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+                            {unreadCount}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Pane: Personal Conversation + Reply + Quick User Controls */}
+            <div className="lg:col-span-8 bg-white border border-[#cde0d1] rounded-2xl overflow-hidden flex flex-col h-[520px] lg:h-[580px]">
+              <div className="px-4 py-3 bg-[#edf6ef] border-b border-[#cde0d1] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a] animate-pulse shrink-0" />
+                  <div className="min-w-0">
+                    <h2 className="text-xs sm:text-sm font-extrabold text-[#132a1c] truncate">
+                      {activeChatUser ? activeChatUser.fullName : 'User'} ({effectiveChatUserId})
                     </h2>
-                    <p className="text-[10.5px] text-[#5c7264]">
-                      Direct real-time chat synced with user Help Center
+                    <p className="text-[10.5px] text-[#5c7264] truncate">
+                      Balance: RM{' '}
+                      {(activeChatUser ? activeChatUser.walletBalance : walletBalance).toFixed(2)} ·{' '}
+                      {activeChatUser?.status === 'banned' ? 'BANNED ACCOUNT' : 'Active Personal Chat'}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={onClearSupportChat}
-                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#cde0d1] text-[11px] font-bold text-[#991b1b] hover:bg-[#fef2f2]"
-                >
-                  Clear Chat
-                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onAdminCreditDebit(100, 'credit', effectiveChatUserId)}
+                    className="px-2.5 py-1 rounded-lg bg-[#16a34a] text-white text-[10.5px] font-extrabold"
+                  >
+                    +RM 100
+                  </button>
+                  {activeChatUser && (
+                    <button
+                      type="button"
+                      onClick={() => onAdminToggleBanUser(effectiveChatUserId)}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold ${
+                        activeChatUser.status === 'banned'
+                          ? 'bg-[#dcfce7] text-[#15803d]'
+                          : 'bg-[#fee2e2] text-[#b91c1c]'
+                      }`}
+                    >
+                      {activeChatUser.status === 'banned' ? 'Unban' : 'Ban User'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedUserId(effectiveChatUserId);
+                      setActiveTab('finance');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#cde0d1] text-[10.5px] font-bold text-[#14532d]"
+                  >
+                    Manage
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onClearSupportChat(effectiveChatUserId)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#fecaca] text-[10.5px] font-bold text-[#991b1b] hover:bg-[#fef2f2]"
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#f7f9f5]">
-                {supportMessages.map((msg) => {
-                  const isAdminMsg = msg.sender === 'admin';
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${isAdminMsg ? 'items-end' : 'items-start'}`}
-                    >
-                      <span className="text-[10px] font-bold text-[#5c7264] mb-0.5 px-1">
-                        {msg.senderName} · {msg.timestamp}
-                      </span>
+                {activeThreadMessages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-xs text-[#5c7264] px-6">
+                    <AlertTriangle className="w-6 h-6 text-[#9ca3af] mb-2" />
+                    <p className="font-bold text-[#3f5949]">
+                      No personal messages from {effectiveChatUserId} yet.
+                    </p>
+                    <p className="text-[11px] mt-1">
+                      Send a direct SMS reply below to start a private support thread with this user.
+                    </p>
+                  </div>
+                ) : (
+                  activeThreadMessages.map((msg) => {
+                    const isAdminMsg = msg.sender === 'admin';
+                    return (
                       <div
-                        className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
-                          isAdminMsg
-                            ? 'bg-[#14532d] text-white rounded-br-xs'
-                            : 'bg-white border border-[#cde0d1] text-[#132a1c] rounded-bl-xs'
-                        }`}
+                        key={msg.id}
+                        className={`flex flex-col ${isAdminMsg ? 'items-end' : 'items-start'}`}
                       >
-                        {msg.text}
+                        <span className="text-[10px] font-bold text-[#5c7264] mb-0.5 px-1">
+                          {msg.senderName} · {msg.timestamp}
+                        </span>
+                        <div
+                          className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs ${
+                            isAdminMsg
+                              ? 'bg-[#14532d] text-white rounded-br-xs'
+                              : 'bg-white border border-[#cde0d1] text-[#132a1c] rounded-bl-xs'
+                          }`}
+                        >
+                          {msg.text}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
 
               {/* Quick Admin Replies + Input */}
@@ -1722,13 +2438,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     'Hello! How can RGF Support help you today?',
-                    'Your DuitNow deposit is being verified now.',
-                    'Your plan is active! Please start Feeding Work.'
+                    'Your DuitNow deposit has been verified and credited.',
+                    'Your plan is active! Please complete Daily Feeding Tasks.'
                   ].map((quick) => (
                     <button
                       key={quick}
                       type="button"
-                      onClick={() => onAdminSendSupportReply(quick)}
+                      onClick={() => onAdminSendSupportReply(effectiveChatUserId, quick)}
                       className="px-2.5 py-1 rounded-lg bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#cde0d1] text-[10.5px] font-bold text-[#14532d] transition"
                     >
                       + {quick}
@@ -1740,7 +2456,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!adminChatInput.trim()) return;
-                    onAdminSendSupportReply(adminChatInput.trim());
+                    onAdminSendSupportReply(effectiveChatUserId, adminChatInput.trim());
                     setAdminChatInput('');
                   }}
                   className="flex gap-2"
@@ -1749,8 +2465,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     type="text"
                     value={adminChatInput}
                     onChange={(e) => setAdminChatInput(e.target.value)}
-                    placeholder="Type direct reply to user..."
-                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-semibold outline-none focus:border-[#16a34a]"
+                    placeholder={`Reply directly to ${effectiveChatUserId}...`}
+                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-semibold outline-none focus:border-[#16a34a]"
                   />
                   <button
                     type="submit"
@@ -1761,40 +2477,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </button>
                 </form>
               </div>
-            </div>
-
-            {/* User Support Context Card */}
-            <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3 h-fit text-xs">
-              <h3 className="text-sm font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2">
-                User Account Context
-              </h3>
-              <div className="space-y-1.5 tabular-nums">
-                <p>
-                  User ID: <strong className="font-mono text-[#14532d]">RGF-5647</strong>
-                </p>
-                <p>
-                  Wallet Balance: <strong>RM {walletBalance.toFixed(2)}</strong>
-                </p>
-                <p>
-                  Deposit Status:{' '}
-                  <strong className={hasDeposited ? 'text-[#15803d]' : 'text-[#b45309]'}>
-                    {hasDeposited ? 'Verified' : 'No Deposit Yet'}
-                  </strong>
-                </p>
-                <p>
-                  Active Plan: <strong>{activePlan ? activePlan.name : 'None'}</strong>
-                </p>
-                <p>
-                  Pending Requests: <strong>{pendingRequests.length}</strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('finance')}
-                className="w-full py-2.5 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] font-extrabold text-xs hover:bg-[#dcfce7]"
-              >
-                Open Deposits &amp; User Control
-              </button>
             </div>
           </div>
         )}
@@ -1836,9 +2518,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               ))}
             </div>
+
+            <div className="pt-2 border-t border-[#e4ece6] text-xs">
+              <label className="font-bold text-[#3f5949] block mb-1">
+                Withdrawal Instructions Notice (Shown on Withdraw Page)
+              </label>
+              <textarea
+                rows={6}
+                value={siteConfig.withdrawalInstructions}
+                onChange={(e) => updateConfig('withdrawalInstructions', e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] leading-relaxed"
+              />
+            </div>
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 };

@@ -16,14 +16,19 @@ import {
   PhoneCall,
   Lock,
   Settings,
-  AlertCircle,
   Eye,
   EyeOff,
   Send,
   Download,
   Smartphone,
   WifiOff,
-  MessageCircle
+  MessageCircle,
+  Mail,
+  KeyRound,
+  CreditCard,
+  CheckCircle2,
+  UserCheck,
+  LogOut
 } from 'lucide-react';
 import {
   QuickActionIcon,
@@ -37,8 +42,10 @@ import {
   DailyTaskGoatMedallion2D
 } from './components/Illustrations';
 import { RealGoatHerdShowcase } from './components/RealGoatHerdShowcase';
+import { HeroFarmSlider } from './components/HeroFarmSlider';
 import { AdminPanel } from './components/AdminPanel';
 import { PaymentProcessPage } from './components/PaymentProcessPage';
+import { AuthScreen } from './components/AuthScreen';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   LOGOS,
@@ -51,11 +58,17 @@ import {
   WalletTransaction,
   DepositWithdrawRequest,
   SupportChatMessage,
+  UserProfile,
+  BoundPaymentAccount,
+  ManagedUser,
   DEFAULT_SITE_CONFIG,
   DEFAULT_GATEWAYS,
   DEFAULT_TIERS,
   DEFAULT_RANCH_TASKS,
-  DEFAULT_SUPPORT_MESSAGES
+  DEFAULT_SUPPORT_MESSAGES,
+  DEFAULT_WITHDRAWAL_INSTRUCTIONS,
+  DEFAULT_USER_PROFILE,
+  DEFAULT_MANAGED_USERS
 } from './types/rgf';
 
 const STORAGE_KEY = 'rgf_royal_goat_farm_state_v2';
@@ -67,7 +80,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 2;
+const TIER_ART_VERSION = 6;
 
 function getTodayDateKey(): string {
   const now = new Date();
@@ -97,6 +110,10 @@ interface PersistedAppState {
   checkedInToday: boolean;
   checkInStreak: number;
   lastTaskDate: string;
+  userProfile: UserProfile;
+  managedUsers: ManagedUser[];
+  activeUserDeleted?: boolean;
+  isAuthenticated?: boolean;
   tierArtVersion?: number;
 }
 
@@ -122,6 +139,10 @@ function loadInitialState(): PersistedAppState {
     checkedInToday: false,
     checkInStreak: 0,
     lastTaskDate: todayKey,
+    userProfile: DEFAULT_USER_PROFILE,
+    managedUsers: DEFAULT_MANAGED_USERS,
+    activeUserDeleted: false,
+    isAuthenticated: false,
     tierArtVersion: TIER_ART_VERSION
   };
   try {
@@ -135,24 +156,47 @@ function loadInitialState(): PersistedAppState {
         ? parsed.ranchTasks
         : DEFAULT_RANCH_TASKS;
 
-    // Upgrade built-in plan & task artwork cleanly once when new real goat package pics are added
+    // Upgrade built-in RGF plans, CHOW KONG MING QR gateways & minWithdraw when schema updates
     const needsArtRefresh = !parsed.tierArtVersion || parsed.tierArtVersion < TIER_ART_VERSION;
-    const defaultTierArtMap = new Map(DEFAULT_TIERS.map((t) => [t.id, t.logoSrc]));
-    const defaultTaskArtMap = new Map(DEFAULT_RANCH_TASKS.map((t) => [t.id, t.imgSrc]));
-
+    const defaultTierIds = new Set(DEFAULT_TIERS.map((t) => t.id));
+    const customUserTiers = rawTiers.filter((t) => !defaultTierIds.has(t.id));
     const upgradedTiers = needsArtRefresh
-      ? rawTiers.map((t) => ({
-          ...t,
-          logoSrc: defaultTierArtMap.get(t.id) || t.logoSrc
-        }))
+      ? [...DEFAULT_TIERS, ...customUserTiers]
       : rawTiers;
 
+    const defaultTaskArtMap = new Map(DEFAULT_RANCH_TASKS.map((t) => [t.id, t.imgSrc]));
     const upgradedTasks = needsArtRefresh
       ? rawRanchTasks.map((t) => ({
           ...t,
           imgSrc: defaultTaskArtMap.get(t.id) || t.imgSrc
         }))
       : rawRanchTasks;
+
+    const defaultGatewayMap = new Map(DEFAULT_GATEWAYS.map((g) => [g.id, g]));
+    const rawGateways =
+      Array.isArray(parsed.gateways) && parsed.gateways.length > 0
+        ? parsed.gateways
+        : DEFAULT_GATEWAYS;
+    const upgradedGateways = needsArtRefresh
+      ? [
+          ...DEFAULT_GATEWAYS,
+          ...rawGateways.filter((g) => !defaultGatewayMap.has(g.id))
+        ]
+      : rawGateways;
+
+    const mergedSiteConfig: SiteConfig = {
+      ...DEFAULT_SITE_CONFIG,
+      ...(parsed.siteConfig || {}),
+      ...(needsArtRefresh
+        ? {
+            maintenanceMode: false,
+            minWithdraw: DEFAULT_SITE_CONFIG.minWithdraw,
+            requireDepositApproval: DEFAULT_SITE_CONFIG.requireDepositApproval,
+            paymentNoticeText: DEFAULT_SITE_CONFIG.paymentNoticeText,
+            withdrawalInstructions: DEFAULT_SITE_CONFIG.withdrawalInstructions
+          }
+        : {})
+    };
 
     // Automatic new-day reset when calendar date advances
     const isNewDay = Boolean(parsed.lastTaskDate && parsed.lastTaskDate !== todayKey);
@@ -167,11 +211,8 @@ function loadInitialState(): PersistedAppState {
     return {
       ...defaults,
       ...parsed,
-      siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
-      gateways:
-        Array.isArray(parsed.gateways) && parsed.gateways.length > 0
-          ? parsed.gateways
-          : DEFAULT_GATEWAYS,
+      siteConfig: mergedSiteConfig,
+      gateways: upgradedGateways,
       tiers: upgradedTiers,
       ranchTasks: finalTasks,
       requests: Array.isArray(parsed.requests) ? parsed.requests : [],
@@ -186,6 +227,21 @@ function loadInitialState(): PersistedAppState {
       earningsClaimedToday: isNewDay ? false : Boolean(parsed.earningsClaimedToday),
       checkedInToday: isNewDay ? false : Boolean(parsed.checkedInToday),
       lastTaskDate: todayKey,
+      userProfile: {
+        ...DEFAULT_USER_PROFILE,
+        ...(parsed.userProfile || {}),
+        boundAccounts: Array.isArray(parsed.userProfile?.boundAccounts)
+          ? parsed.userProfile.boundAccounts
+          : []
+      },
+      managedUsers:
+        Array.isArray(parsed.managedUsers) && parsed.managedUsers.length > 0
+          ? parsed.managedUsers
+          : parsed.activeUserDeleted
+          ? []
+          : DEFAULT_MANAGED_USERS,
+      activeUserDeleted: Boolean(parsed.activeUserDeleted),
+      isAuthenticated: needsArtRefresh ? false : Boolean(parsed.isAuthenticated),
       tierArtVersion: TIER_ART_VERSION
     };
   } catch {
@@ -233,7 +289,7 @@ export default function App() {
   // Admin Domain Portal & Email/Password Gate (/admin or #admin only)
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
   const [showAdminLoginModal, setShowAdminLoginModal] = useState<boolean>(() => isAdminDomainRoute());
-  const [adminEmailInput, setAdminEmailInput] = useState<string>('');
+  const [adminEmailInput, setAdminEmailInput] = useState<string>(initialState.siteConfig.adminEmail);
   const [adminPasscodeInput, setAdminPasscodeInput] = useState<string>('');
   const [showLoginPass, setShowLoginPass] = useState<boolean>(false);
   const [adminLoginError, setAdminLoginError] = useState<string>('');
@@ -241,6 +297,7 @@ export default function App() {
   // Income / Ranch screen state
   const [incomeTab, setIncomeTab] = useState<'dairy' | 'breeding'>('dairy');
   const [selectedTierId, setSelectedTierId] = useState<string>('r1');
+  const [taskQueuePage, setTaskQueuePage] = useState<number>(0);
 
   // Processing screen state (single-flight lock prevents duplicate credits)
   const [processingStep, setProcessingStep] = useState<number>(1);
@@ -251,9 +308,11 @@ export default function App() {
 
   // Wallet & Malaysia Payment Process screen state
   const [walletMode, setWalletMode] = useState<'recharge' | 'withdraw'>('recharge');
-  const [amountInput, setAmountInput] = useState<string>('500');
+  const [amountInput, setAmountInput] = useState<string>('150');
   const [withdrawAccountName, setWithdrawAccountName] = useState<string>('');
   const [withdrawAccountNumber, setWithdrawAccountNumber] = useState<string>('');
+  const [withdrawFundPassword, setWithdrawFundPassword] = useState<string>('');
+  const [showWithdrawGuideBanner, setShowWithdrawGuideBanner] = useState<boolean>(true);
   const [selectedGatewayId, setSelectedGatewayId] = useState<string>(
     () => initialState.gateways.find((g) => g.enabled)?.id || initialState.gateways[0]?.id || 'gw-duitnow'
   );
@@ -263,9 +322,50 @@ export default function App() {
     gatewayId: string;
   } | null>(null);
 
+  // User Profile, Email, Password & One-Time Gateway Binding state
+  const [userProfile, setUserProfile] = useState<UserProfile>(initialState.userProfile);
+  const [profileTab, setProfileTab] = useState<'wallet' | 'binding' | 'settings'>('wallet');
+  const [profileNameInput, setProfileNameInput] = useState<string>(initialState.userProfile.fullName);
+  const [profileEmailInput, setProfileEmailInput] = useState<string>(initialState.userProfile.email);
+  const [profilePhoneInput, setProfilePhoneInput] = useState<string>(initialState.userProfile.phone);
+
+  const [currentLoginPass, setCurrentLoginPass] = useState<string>('');
+  const [newLoginPass, setNewLoginPass] = useState<string>('');
+  const [confirmLoginPass, setConfirmLoginPass] = useState<string>('');
+  const [showUserLoginPass, setShowUserLoginPass] = useState<boolean>(false);
+
+  const [currentFundPass, setCurrentFundPass] = useState<string>('');
+  const [newFundPass, setNewFundPass] = useState<string>('');
+  const [confirmFundPass, setConfirmFundPass] = useState<string>('');
+  const [showUserFundPass, setShowUserFundPass] = useState<boolean>(false);
+
+  const [bindGatewayId, setBindGatewayId] = useState<string>(() => {
+    const boundSet = new Set(initialState.userProfile.boundAccounts.map((b) => b.gatewayId));
+    const firstUnbound = initialState.gateways.find((g) => g.enabled && !boundSet.has(g.id));
+    return firstUnbound?.id || initialState.gateways[0]?.id || 'gw-duitnow';
+  });
+  const [bindAccountName, setBindAccountName] = useState<string>('');
+  const [bindAccountNumber, setBindAccountNumber] = useState<string>('');
+  const [managedUsers, setManagedUsers] = useState<ManagedUser[]>(initialState.managedUsers);
+  const [activeUserDeleted, setActiveUserDeleted] = useState<boolean>(
+    Boolean(initialState.activeUserDeleted)
+  );
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(
+    Boolean(initialState.isAuthenticated)
+  );
+
   // Modals / Drawers
   const [activeModal, setActiveModal] = useState<
-    null | 'checkin' | 'event' | 'about' | 'referral' | 'download' | 'help' | 'notifications' | 'confirmInvest'
+    | null
+    | 'checkin'
+    | 'event'
+    | 'about'
+    | 'referral'
+    | 'download'
+    | 'help'
+    | 'notifications'
+    | 'confirmInvest'
+    | 'planDetails'
   >(null);
 
   // Entry Announcement Popup: 2 sequential pages dismissed one by one via X (skip when visiting /admin)
@@ -302,6 +402,10 @@ export default function App() {
         checkedInToday,
         checkInStreak,
         lastTaskDate,
+        userProfile,
+        managedUsers,
+        activeUserDeleted,
+        isAuthenticated,
         tierArtVersion: TIER_ART_VERSION
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -327,7 +431,85 @@ export default function App() {
     earningsClaimedToday,
     checkedInToday,
     checkInStreak,
-    lastTaskDate
+    lastTaskDate,
+    userProfile,
+    managedUsers,
+    activeUserDeleted,
+    isAuthenticated
+  ]);
+
+  // Keep active user record synced inside managedUsers directory
+  useEffect(() => {
+    if (activeUserDeleted) return;
+    setManagedUsers((prev) => {
+      const exists = prev.some((u) => u.id === userProfile.memberId);
+      if (!exists) {
+        return [
+          {
+            id: userProfile.memberId,
+            fullName: userProfile.fullName,
+            email: userProfile.email,
+            phone: userProfile.phone,
+            walletBalance,
+            totalEarnings,
+            activePlanId,
+            status: 'active',
+            createdAt: 'Active Session',
+            loginPassword: userProfile.loginPassword,
+            fundPassword: userProfile.fundPassword,
+            avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
+            boundAccounts: userProfile.boundAccounts
+          },
+          ...prev
+        ];
+      }
+      let changed = false;
+      const next = prev.map((u) => {
+        if (u.id !== userProfile.memberId) return u;
+        if (
+          u.fullName === userProfile.fullName &&
+          u.email === userProfile.email &&
+          u.phone === userProfile.phone &&
+          u.walletBalance === walletBalance &&
+          u.totalEarnings === totalEarnings &&
+          u.activePlanId === activePlanId &&
+          u.loginPassword === userProfile.loginPassword &&
+          u.fundPassword === userProfile.fundPassword &&
+          u.avatarLogo === (userProfile.avatarLogo || LOGOS.darkGreenGold) &&
+          (u.boundAccounts?.length || 0) === userProfile.boundAccounts.length
+        ) {
+          return u;
+        }
+        changed = true;
+        return {
+          ...u,
+          fullName: userProfile.fullName,
+          email: userProfile.email,
+          phone: userProfile.phone,
+          walletBalance,
+          totalEarnings,
+          activePlanId,
+          loginPassword: userProfile.loginPassword,
+          fundPassword: userProfile.fundPassword,
+          avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
+          boundAccounts: userProfile.boundAccounts
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [
+    activeUserDeleted,
+    userProfile.memberId,
+    userProfile.fullName,
+    userProfile.email,
+    userProfile.phone,
+    userProfile.loginPassword,
+    userProfile.fundPassword,
+    userProfile.avatarLogo,
+    userProfile.boundAccounts,
+    walletBalance,
+    totalEarnings,
+    activePlanId
   ]);
 
   // Cross-tab real-time sync for Live Support Chat & Admin actions
@@ -406,8 +588,9 @@ export default function App() {
     });
     const newMsg: SupportChatMessage = {
       id: `msg-${Date.now()}`,
+      userId: userProfile.memberId,
       sender: 'user',
-      senderName: 'User RGF-5647',
+      senderName: `${userProfile.fullName} (${userProfile.memberId})`,
       text: trimmed,
       timestamp: nowTime,
       readByAdmin: false,
@@ -420,15 +603,17 @@ export default function App() {
     });
   };
 
-  const handleAdminSendSupportReply = (text: string) => {
+  const handleAdminSendSupportReply = (targetUserId: string, text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const uid = targetUserId || userProfile.memberId;
     const nowTime = new Date().toLocaleTimeString('en-GB', {
       hour: '2-digit',
       minute: '2-digit'
     });
     const replyMsg: SupportChatMessage = {
       id: `msg-${Date.now()}`,
+      userId: uid,
       sender: 'admin',
       senderName: 'RGF Live Support Admin',
       text: trimmed,
@@ -438,7 +623,11 @@ export default function App() {
     };
     setSupportMessages((prev) => {
       const next = [
-        ...prev.map((m) => (m.sender === 'user' ? { ...m, readByAdmin: true } : m)),
+        ...prev.map((m) =>
+          (m.userId || userProfile.memberId) === uid && m.sender === 'user'
+            ? { ...m, readByAdmin: true }
+            : m
+        ),
         replyMsg
       ];
       broadcastSupportMessages(next);
@@ -446,10 +635,21 @@ export default function App() {
     });
   };
 
-  const handleMarkSupportReadByAdmin = () => {
+  const handleMarkSupportReadByAdmin = (targetUserId?: string) => {
     setSupportMessages((prev) => {
-      if (!prev.some((m) => m.sender === 'user' && !m.readByAdmin)) return prev;
-      const next = prev.map((m) => (m.sender === 'user' ? { ...m, readByAdmin: true } : m));
+      const hasUnread = prev.some(
+        (m) =>
+          m.sender === 'user' &&
+          !m.readByAdmin &&
+          (!targetUserId || (m.userId || userProfile.memberId) === targetUserId)
+      );
+      if (!hasUnread) return prev;
+      const next = prev.map((m) =>
+        m.sender === 'user' &&
+        (!targetUserId || (m.userId || userProfile.memberId) === targetUserId)
+          ? { ...m, readByAdmin: true }
+          : m
+      );
       broadcastSupportMessages(next);
       return next;
     });
@@ -457,17 +657,36 @@ export default function App() {
 
   const handleMarkSupportReadByUser = () => {
     setSupportMessages((prev) => {
-      if (!prev.some((m) => m.sender === 'admin' && !m.readByUser)) return prev;
-      const next = prev.map((m) => (m.sender === 'admin' ? { ...m, readByUser: true } : m));
+      const hasUnread = prev.some(
+        (m) =>
+          m.sender === 'admin' &&
+          !m.readByUser &&
+          (m.userId || userProfile.memberId) === userProfile.memberId
+      );
+      if (!hasUnread) return prev;
+      const next = prev.map((m) =>
+        m.sender === 'admin' &&
+        (m.userId || userProfile.memberId) === userProfile.memberId
+          ? { ...m, readByUser: true }
+          : m
+      );
       broadcastSupportMessages(next);
       return next;
     });
   };
 
-  const handleClearSupportChat = () => {
-    setSupportMessages(DEFAULT_SUPPORT_MESSAGES);
-    broadcastSupportMessages(DEFAULT_SUPPORT_MESSAGES);
-    showToast('Live support chat cleared.');
+  const handleClearSupportChat = (targetUserId?: string) => {
+    const uid = targetUserId || userProfile.memberId;
+    setSupportMessages((prev) => {
+      const others = prev.filter((m) => (m.userId || userProfile.memberId) !== uid);
+      const next =
+        uid === 'RGF-5647'
+          ? [...others, ...DEFAULT_SUPPORT_MESSAGES.map((m) => ({ ...m, userId: uid }))]
+          : others;
+      broadcastSupportMessages(next);
+      return next;
+    });
+    showToast(`Cleared personal chat for ${uid}.`);
   };
 
   const handleDownloadAppClick = async () => {
@@ -502,18 +721,38 @@ export default function App() {
   const maxFeedingRounds = activePlan ? activePlan.maxRounds : siteConfig.requirePlanForTasks ? 0 : 5;
   const activeTaskReward = activePlan ? activePlan.taskReward : 1.0;
   const dailyReturnAmount = activePlan
-    ? Number(((activePlan.minAmount * activePlan.dailyRate) / 100).toFixed(2))
+    ? Number((activePlan.maxRounds * activePlan.taskReward).toFixed(2))
     : 0;
+  const remainingPlanProfitToday = activePlan
+    ? Math.max(0, Number((dailyReturnAmount - todayTaskIncome).toFixed(2)))
+    : 0;
+  const todayPlanEarnedRef = React.useRef<number>(todayTaskIncome);
+  todayPlanEarnedRef.current = todayTaskIncome;
+
+  const getRanchTaskEffectiveReward = (task: RanchTaskItem): number => {
+    if (!activePlan) return task.reward;
+    if (remainingPlanProfitToday <= 0 || earningsClaimedToday) return 0;
+    const enabledWeight = ranchTasks
+      .filter((t) => t.enabled)
+      .reduce((sum, t) => sum + Math.max(0.01, t.reward), 0);
+    if (enabledWeight <= 0) return 0;
+    const proportional = Number(((Math.max(0.01, task.reward) / enabledWeight) * dailyReturnAmount).toFixed(2));
+    return Math.min(proportional, remainingPlanProfitToday);
+  };
+
   const activePlanName = activePlan ? activePlan.name : 'No Active Plan';
   const activeStockText = activePlan
     ? activePlan.stockLabel
     : hasDeposited
     ? '0 Goats — Select & activate a plan below'
-    : '0 Goats — Deposit & activate a plan first';
+    : '0 Goats — Select a plan to view details';
 
   const visibleTiers = tiers.filter((t) => t.enabled && t.category === incomeTab);
   const selectedTier =
-    visibleTiers.find((t) => t.id === selectedTierId) || visibleTiers[0] || tiers.find((t) => t.enabled) || null;
+    tiers.find((t) => t.id === selectedTierId && t.enabled) ||
+    visibleTiers[0] ||
+    tiers.find((t) => t.enabled) ||
+    null;
 
   const openDepositFlow = (presetAmount?: number) => {
     setActiveModal(null);
@@ -521,7 +760,7 @@ export default function App() {
     if (presetAmount && presetAmount > 0) {
       setAmountInput(String(presetAmount));
     } else if (!amountInput || parseFloat(amountInput) < siteConfig.minDeposit) {
-      setAmountInput(String(Math.max(siteConfig.minDeposit, 100)));
+      setAmountInput(String(Math.max(siteConfig.minDeposit, 150)));
     }
     navigateTo('deposit');
   };
@@ -529,7 +768,13 @@ export default function App() {
   const openWithdrawFlow = () => {
     setActiveModal(null);
     setWalletMode('withdraw');
-    setAmountInput(String(Math.max(siteConfig.minWithdraw, 50)));
+    setAmountInput(String(Math.max(siteConfig.minWithdraw, 20)));
+    const firstBound = userProfile.boundAccounts[0];
+    if (firstBound) {
+      setSelectedGatewayId(firstBound.gatewayId);
+      setWithdrawAccountName(firstBound.accountName);
+      setWithdrawAccountNumber(firstBound.accountNumber);
+    }
     navigateTo('withdraw');
   };
 
@@ -583,7 +828,16 @@ export default function App() {
       return;
     }
 
-    const reward = Number(activeTaskReward.toFixed(2));
+    if (activePlan && (remainingPlanProfitToday <= 0 || earningsClaimedToday)) {
+      showToast(
+        `Today's exact plan profit limit (RM ${dailyReturnAmount.toFixed(2)}/day) is already credited!`
+      );
+      return;
+    }
+
+    const reward = activePlan
+      ? Math.min(Number(activeTaskReward.toFixed(2)), remainingPlanProfitToday)
+      : Number(activeTaskReward.toFixed(2));
     const planLabel = activePlan ? activePlan.name : 'Open Feed Bonus';
     const allowedMax = maxFeedingRounds;
     const roundNumber = feedingRoundsDone + 1;
@@ -606,42 +860,60 @@ export default function App() {
       setIsProcessingTask(false);
       processingTimersRef.current = [];
 
+      const safeCredit = activePlan
+        ? Math.min(
+            reward,
+            Math.max(0, Number((dailyReturnAmount - todayPlanEarnedRef.current).toFixed(2)))
+          )
+        : reward;
+
       const now = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
       const stamp = `${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
       setFeedingRoundsDone((prev) => Math.min(allowedMax, prev + 1));
-      setWalletBalance((prev) => Number((prev + reward).toFixed(2)));
-      setTotalEarnings((prev) => Number((prev + reward).toFixed(2)));
-      setTodayTaskIncome((prev) => Number((prev + reward).toFixed(2)));
-      setWorkRecords((prev) => [
-        {
-          id: String(Date.now()),
-          timestamp: stamp,
-          earning: reward,
-          planName: `${planLabel} · Task #${roundNumber}/${allowedMax}`,
-          status: 'Completed'
-        },
-        ...prev
-      ]);
-      setTransactions((prev) => [
-        {
-          id: String(Date.now()),
-          type: 'Task Reward',
-          amount: reward,
-          method: `Daily Task #${roundNumber} (${planLabel})`,
-          date: stamp.slice(0, 16),
-          status: 'Approved'
-        },
-        ...prev
-      ]);
-      showToast(`Task #${roundNumber}/${allowedMax} completed! RM ${reward.toFixed(2)} added to Wallet.`);
+      if (safeCredit > 0) {
+        setWalletBalance((prev) => Number((prev + safeCredit).toFixed(2)));
+        setTotalEarnings((prev) => Number((prev + safeCredit).toFixed(2)));
+        setTodayTaskIncome((prev) => {
+          const next = Number((prev + safeCredit).toFixed(2));
+          return activePlan ? Math.min(dailyReturnAmount, next) : next;
+        });
+        setWorkRecords((prev) => [
+          {
+            id: String(Date.now()),
+            timestamp: stamp,
+            earning: safeCredit,
+            planName: `${planLabel} · Task #${roundNumber}/${allowedMax}`,
+            status: 'Completed'
+          },
+          ...prev
+        ]);
+        setTransactions((prev) => [
+          {
+            id: String(Date.now()),
+            type: 'Task Reward',
+            amount: safeCredit,
+            method: `Daily Task #${roundNumber} (${planLabel})`,
+            date: stamp.slice(0, 16),
+            status: 'Approved'
+          },
+          ...prev
+        ]);
+        showToast(
+          `Task #${roundNumber}/${allowedMax} completed! RM ${safeCredit.toFixed(2)} added to Wallet.`
+        );
+      } else {
+        showToast(
+          `Task #${roundNumber}/${allowedMax} logged. Daily RM ${dailyReturnAmount.toFixed(2)} cap already credited.`
+        );
+      }
     }, 3550);
 
     processingTimersRef.current = [t1, t2, t3, t4];
   };
 
-  // Start specific Ranch Task in Working Hall (Strictly Plan & Deposit Gated)
+  // Start specific Ranch Task in Working Hall (Shares exact daily plan profit budget — zero extra over-profit)
   const handleRunRanchTask = (taskId: string) => {
     if (!canProcessPlanWork) {
       if (!hasDeposited) {
@@ -657,6 +929,8 @@ export default function App() {
     const target = ranchTasks.find((t) => t.id === taskId);
     if (!target || target.status !== 'ready') return;
 
+    const effectiveCredit = getRanchTaskEffectiveReward(target);
+
     setRanchTasks((prev) =>
       prev.map((t) => {
         if (t.id === taskId) return { ...t, status: 'completed' };
@@ -666,21 +940,33 @@ export default function App() {
         return t;
       })
     );
-    setWalletBalance((prev) => Number((prev + target.reward).toFixed(2)));
-    setTotalEarnings((prev) => Number((prev + target.reward).toFixed(2)));
-    setTodayTaskIncome((prev) => Number((prev + target.reward).toFixed(2)));
-    setTransactions((prev) => [
-      {
-        id: String(Date.now()),
-        type: 'Task Reward',
-        amount: target.reward,
-        method: target.title,
-        date: 'Just now',
-        status: 'Approved'
-      },
-      ...prev
-    ]);
-    showToast(`${target.title} completed! RM ${target.reward.toFixed(2)} added.`);
+
+    if (effectiveCredit > 0) {
+      setWalletBalance((prev) => Number((prev + effectiveCredit).toFixed(2)));
+      setTotalEarnings((prev) => Number((prev + effectiveCredit).toFixed(2)));
+      setTodayTaskIncome((prev) => {
+        const next = Number((prev + effectiveCredit).toFixed(2));
+        return activePlan ? Math.min(dailyReturnAmount, next) : next;
+      });
+      setTransactions((prev) => [
+        {
+          id: String(Date.now()),
+          type: 'Task Reward',
+          amount: effectiveCredit,
+          method: `${target.title} (Plan Duty)`,
+          date: 'Just now',
+          status: 'Approved'
+        },
+        ...prev
+      ]);
+      showToast(
+        `${target.title} completed! RM ${effectiveCredit.toFixed(2)} credited within plan quota.`
+      );
+    } else {
+      showToast(
+        `${target.title} checked! Daily plan limit (RM ${dailyReturnAmount.toFixed(2)}) already earned today.`
+      );
+    }
   };
 
   const handleClaimTodayRanchEarnings = () => {
@@ -694,25 +980,32 @@ export default function App() {
       }
       return;
     }
-    if (earningsClaimedToday) {
-      showToast(`Today's RM ${dailyReturnAmount.toFixed(2)} goat farm earnings already claimed.`);
+    const remainingYield = Math.max(0, Number((dailyReturnAmount - todayTaskIncome).toFixed(2)));
+    if (earningsClaimedToday || remainingYield <= 0) {
+      setEarningsClaimedToday(true);
+      showToast(
+        `Today's exact plan profit (RM ${dailyReturnAmount.toFixed(2)}) is already fully credited!`
+      );
       return;
     }
     setEarningsClaimedToday(true);
-    setWalletBalance((prev) => Number((prev + dailyReturnAmount).toFixed(2)));
-    setTotalEarnings((prev) => Number((prev + dailyReturnAmount).toFixed(2)));
+    setWalletBalance((prev) => Number((prev + remainingYield).toFixed(2)));
+    setTotalEarnings((prev) => Number((prev + remainingYield).toFixed(2)));
+    setTodayTaskIncome(dailyReturnAmount);
     setTransactions((prev) => [
       {
         id: String(Date.now()),
         type: 'Task Reward',
-        amount: dailyReturnAmount,
-        method: `${activePlan.name} Daily Yield`,
+        amount: remainingYield,
+        method: `${activePlan.name} Remaining Daily Yield`,
         date: 'Today',
         status: 'Approved'
       },
       ...prev
     ]);
-    showToast(`Claimed RM ${dailyReturnAmount.toFixed(2)} into your Wallet!`);
+    showToast(
+      `Claimed remaining RM ${remainingYield.toFixed(2)} (Total today: RM ${dailyReturnAmount.toFixed(2)}).`
+    );
   };
 
   const handleDailyCheckIn = () => {
@@ -733,7 +1026,6 @@ export default function App() {
     setCheckInStreak((s) => s + 1);
     setWalletBalance((prev) => Number((prev + bonus).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
-    setTodayTaskIncome((prev) => Number((prev + bonus).toFixed(2)));
     setTransactions((prev) => [
       {
         id: String(Date.now()),
@@ -749,38 +1041,197 @@ export default function App() {
     showToast(`Check-in complete! RM ${bonus.toFixed(2)} goat feed subsidy credited.`);
   };
 
-  const handleConfirmInvestment = () => {
-    if (!selectedTier) return;
-    if (walletBalance < selectedTier.minAmount) {
-      showToast(`Insufficient wallet balance! Deposit at least RM ${selectedTier.minAmount.toLocaleString()}.`);
+  const activateOrAutoBuyTier = (tier: InvestmentTier) => {
+    if (walletBalance < tier.minAmount) {
+      setSelectedTierId(tier.id);
+      setActiveModal('planDetails');
       return;
     }
 
-    setWalletBalance((prev) => Number((prev - selectedTier.minAmount).toFixed(2)));
-    setLivestockValue((prev) => Number((prev + selectedTier.minAmount).toFixed(2)));
+    setSelectedTierId(tier.id);
+    if (tier.minAmount > 0) {
+      setWalletBalance((prev) => Number((prev - tier.minAmount).toFixed(2)));
+      setLivestockValue((prev) => Number((prev + tier.minAmount).toFixed(2)));
+    }
     setHasDeposited(true);
-    setActivePlanId(selectedTier.id);
+    setActivePlanId(tier.id);
     setFeedingRoundsDone(0);
+    setTodayTaskIncome(0);
     setEarningsClaimedToday(false);
 
     setTransactions((prev) => [
       {
         id: String(Date.now()),
         type: 'Investment',
-        amount: selectedTier.minAmount,
-        method: selectedTier.name,
+        amount: tier.minAmount,
+        method: tier.name,
         date: 'Just now',
         status: 'Approved'
       },
       ...prev
     ]);
     setActiveModal(null);
-    showToast(`Activated ${selectedTier.name}! Feeding tasks & bonuses unlocked.`);
+    showToast(`${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.`);
+  };
+
+  const handlePlanCardClick = (tier: InvestmentTier) => {
+    setSelectedTierId(tier.id);
+    if (activePlanId === tier.id) {
+      setActiveModal('planDetails');
+      return;
+    }
+    // Paid plan with sufficient balance auto-purchases immediately; otherwise show Plan Details only
+    if (tier.minAmount > 0 && walletBalance >= tier.minAmount) {
+      activateOrAutoBuyTier(tier);
+      return;
+    }
+    setActiveModal('planDetails');
+  };
+
+  const handleConfirmInvestment = () => {
+    if (!selectedTier) return;
+    if (walletBalance < selectedTier.minAmount) {
+      showToast(`Insufficient wallet balance! Need RM ${selectedTier.minAmount.toLocaleString()}.`);
+      return;
+    }
+    activateOrAutoBuyTier(selectedTier);
   };
 
   const enabledGateways = gateways.filter((g) => g.enabled);
   const activeGateway =
     enabledGateways.find((g) => g.id === selectedGatewayId) || enabledGateways[0] || gateways[0];
+
+  const boundForActiveGateway = activeGateway
+    ? userProfile.boundAccounts.find((b) => b.gatewayId === activeGateway.id) || null
+    : null;
+
+  const handleSaveProfileInfo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = profileNameInput.trim();
+    const cleanEmail = profileEmailInput.trim();
+    const cleanPhone = profilePhoneInput.trim();
+
+    if (!cleanName) {
+      showToast('Please enter your full name.');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showToast('Please enter a valid email address.');
+      return;
+    }
+
+    setUserProfile((prev) => ({
+      ...prev,
+      fullName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone || prev.phone
+    }));
+    showToast('Profile & email settings saved!');
+  };
+
+  const handleChangeLoginPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentLoginPass !== userProfile.loginPassword) {
+      showToast('Current login password is incorrect.');
+      return;
+    }
+    if (newLoginPass.trim().length < 6) {
+      showToast('New login password must be at least 6 characters.');
+      return;
+    }
+    if (newLoginPass !== confirmLoginPass) {
+      showToast('New login passwords do not match.');
+      return;
+    }
+    setUserProfile((prev) => ({ ...prev, loginPassword: newLoginPass }));
+    setCurrentLoginPass('');
+    setNewLoginPass('');
+    setConfirmLoginPass('');
+    showToast('Login password updated successfully!');
+  };
+
+  const handleChangeFundPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userProfile.fundPassword && currentFundPass !== userProfile.fundPassword) {
+      showToast('Current fund password is incorrect.');
+      return;
+    }
+    if (newFundPass.trim().length < 4) {
+      showToast('Fund password must be at least 4 characters.');
+      return;
+    }
+    if (newFundPass !== confirmFundPass) {
+      showToast('New fund passwords do not match.');
+      return;
+    }
+    setUserProfile((prev) => ({ ...prev, fundPassword: newFundPass }));
+    setCurrentFundPass('');
+    setNewFundPass('');
+    setConfirmFundPass('');
+    showToast(
+      userProfile.fundPassword
+        ? 'Fund password updated successfully!'
+        : 'Fund password set successfully!'
+    );
+  };
+
+  const handleBindPaymentAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetGateway = enabledGateways.find((g) => g.id === bindGatewayId);
+    if (!targetGateway) {
+      showToast('Please select a payment gateway to bind.');
+      return;
+    }
+    const alreadyBound = userProfile.boundAccounts.some(
+      (b) => b.gatewayId === targetGateway.id
+    );
+    if (alreadyBound) {
+      showToast(
+        `${targetGateway.name} is already bound and locked. You cannot bind the same gateway again.`
+      );
+      return;
+    }
+    const cleanHolder = bindAccountName.trim();
+    const cleanNumber = bindAccountNumber.trim();
+    if (!cleanHolder || cleanNumber.length < 4) {
+      showToast('Enter valid recipient full name and account/eWallet number.');
+      return;
+    }
+
+    const boundAt = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+    const newBinding: BoundPaymentAccount = {
+      id: `BND-${Date.now()}`,
+      gatewayId: targetGateway.id,
+      gatewayName: targetGateway.name,
+      provider: targetGateway.provider,
+      accountName: cleanHolder,
+      accountNumber: cleanNumber,
+      boundAt
+    };
+
+    const nextBound = [...userProfile.boundAccounts, newBinding];
+    setUserProfile((prev) => ({
+      ...prev,
+      boundAccounts: nextBound
+    }));
+    setBindAccountName('');
+    setBindAccountNumber('');
+
+    const boundIds = new Set(nextBound.map((b) => b.gatewayId));
+    const nextFreeGw = enabledGateways.find((g) => !boundIds.has(g.id));
+    if (nextFreeGw) {
+      setBindGatewayId(nextFreeGw.id);
+    }
+    if (activeGateway?.id === targetGateway.id) {
+      setWithdrawAccountName(cleanHolder);
+      setWithdrawAccountNumber(cleanNumber);
+    }
+    showToast(`${targetGateway.name} bound & locked! Same gateway cannot be bound again.`);
+  };
 
   const handleWalletSubmit = (overrideMode?: 'recharge' | 'withdraw') => {
     const activeMode = overrideMode || walletMode;
@@ -812,8 +1263,12 @@ export default function App() {
 
     // Withdraw flow
     const methodLabel = activeGateway ? activeGateway.name : 'DuitNow / Bank Transfer';
-    const holderName = withdrawAccountName.trim();
-    const accountNum = withdrawAccountNumber.trim();
+    const holderName = boundForActiveGateway
+      ? boundForActiveGateway.accountName
+      : withdrawAccountName.trim();
+    const accountNum = boundForActiveGateway
+      ? boundForActiveGateway.accountNumber
+      : withdrawAccountNumber.trim();
     const nowStamp = new Date().toLocaleString('en-GB', {
       month: '2-digit',
       day: '2-digit',
@@ -834,7 +1289,15 @@ export default function App() {
       return;
     }
     if (!holderName || !accountNum) {
-      showToast('Please enter recipient account holder name and Bank/eWallet account number.');
+      showToast('Please bind your payment account in My → Payment Bind or enter account details.');
+      return;
+    }
+    if (userProfile.fundPassword && withdrawFundPassword !== userProfile.fundPassword) {
+      showToast('Incorrect fund password. Check My → Profile Settings.');
+      return;
+    }
+    if (!withdrawFundPassword.trim()) {
+      showToast('Please enter your fund password.');
       return;
     }
 
@@ -844,7 +1307,7 @@ export default function App() {
     setRequests((prev) => [
       {
         id: reqId,
-        userId: 'RGF-5647',
+        userId: userProfile.memberId,
         type: 'withdraw',
         amount: val,
         method: methodLabel,
@@ -866,11 +1329,16 @@ export default function App() {
       },
       ...prev
     ]);
+    setWithdrawFundPassword('');
     showToast(`Withdrawal of RM ${val.toFixed(2)} submitted for Admin review!`);
     navigateTo('profile');
   };
 
-  const handleCompleteGatewayPayment = (gateway: PaymentGateway, referenceNote: string) => {
+  const handleCompleteGatewayPayment = (
+    gateway: PaymentGateway,
+    referenceNote: string,
+    mode: 'completed' | 'pending' = 'completed'
+  ) => {
     if (!pendingPaymentOrder) return;
     const val = pendingPaymentOrder.amount;
     const refText = referenceNote.trim() || pendingPaymentOrder.orderId;
@@ -882,11 +1350,11 @@ export default function App() {
     });
     const reqId = `REQ-${Date.now()}`;
 
-    if (siteConfig.requireDepositApproval) {
+    if (mode === 'pending' || siteConfig.requireDepositApproval) {
       setRequests((prev) => [
         {
           id: reqId,
-          userId: 'RGF-5647',
+          userId: userProfile.memberId,
           type: 'deposit',
           amount: val,
           method: gateway.name,
@@ -908,14 +1376,14 @@ export default function App() {
         },
         ...prev
       ]);
-      showToast(`Deposit RM ${val.toFixed(2)} via ${gateway.name} submitted! Waiting for Admin approval.`);
+      showToast(`Deposit RM ${val.toFixed(2)} saved as Pending verification.`);
     } else {
       setWalletBalance((prev) => Number((prev + val).toFixed(2)));
       setHasDeposited(true);
       setRequests((prev) => [
         {
           id: reqId,
-          userId: 'RGF-5647',
+          userId: userProfile.memberId,
           type: 'deposit',
           amount: val,
           method: gateway.name,
@@ -937,7 +1405,7 @@ export default function App() {
         },
         ...prev
       ]);
-      showToast(`Deposited RM ${val.toFixed(2)} via ${gateway.name}! Now choose a plan on Ranch.`);
+      showToast(`SMS Confirmed: RM ${val.toFixed(2)} deposited via ${gateway.name}!`);
     }
 
     setPendingPaymentOrder(null);
@@ -978,41 +1446,174 @@ export default function App() {
     showToast(`Rejected ${req.type} request RM ${req.amount.toFixed(2)}.`);
   };
 
-  const handleAdminCreditDebit = (amount: number, mode: 'credit' | 'debit') => {
+  const handleAdminCreditDebit = (amount: number, mode: 'credit' | 'debit', targetUserId?: string) => {
     if (amount <= 0) {
       showToast('Enter a valid amount above 0.');
       return;
     }
-    if (mode === 'credit') {
-      setWalletBalance((prev) => Number((prev + amount).toFixed(2)));
-      setHasDeposited(true);
-      setTransactions((prev) => [
-        {
-          id: `ADM-${Date.now()}`,
-          type: 'Admin Credit',
-          amount,
-          method: 'Admin Manual Credit',
-          date: 'Admin',
-          status: 'Approved'
-        },
-        ...prev
-      ]);
-      showToast(`Credited RM ${amount.toFixed(2)} to user wallet.`);
-    } else {
-      setWalletBalance((prev) => Number(Math.max(0, prev - amount).toFixed(2)));
-      setTransactions((prev) => [
-        {
-          id: `ADM-${Date.now()}`,
-          type: 'Admin Debit',
-          amount,
-          method: 'Admin Manual Debit',
-          date: 'Admin',
-          status: 'Approved'
-        },
-        ...prev
-      ]);
-      showToast(`Debited RM ${amount.toFixed(2)} from user wallet.`);
+    const uid = targetUserId || userProfile.memberId;
+    if (uid === userProfile.memberId && !activeUserDeleted) {
+      if (mode === 'credit') {
+        setWalletBalance((prev) => Number((prev + amount).toFixed(2)));
+        setHasDeposited(true);
+        setTransactions((prev) => [
+          {
+            id: `ADM-${Date.now()}`,
+            type: 'Admin Credit',
+            amount,
+            method: 'Admin Manual Credit',
+            date: 'Admin',
+            status: 'Approved'
+          },
+          ...prev
+        ]);
+        showToast(`Credited RM ${amount.toFixed(2)} to ${uid}.`);
+      } else {
+        setWalletBalance((prev) => Number(Math.max(0, prev - amount).toFixed(2)));
+        setTransactions((prev) => [
+          {
+            id: `ADM-${Date.now()}`,
+            type: 'Admin Debit',
+            amount,
+            method: 'Admin Manual Debit',
+            date: 'Admin',
+            status: 'Approved'
+          },
+          ...prev
+        ]);
+        showToast(`Debited RM ${amount.toFixed(2)} from ${uid}.`);
+      }
+      return;
     }
+
+    setManagedUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== uid) return u;
+        const nextBalance =
+          mode === 'credit'
+            ? Number((u.walletBalance + amount).toFixed(2))
+            : Number(Math.max(0, u.walletBalance - amount).toFixed(2));
+        return { ...u, walletBalance: nextBalance };
+      })
+    );
+    showToast(
+      mode === 'credit'
+        ? `Credited RM ${amount.toFixed(2)} to ${uid}.`
+        : `Debited RM ${amount.toFixed(2)} from ${uid}.`
+    );
+  };
+
+  const handleAdminToggleBanUser = (userId: string, reason?: string) => {
+    let nextStatus: 'active' | 'banned' = 'banned';
+    setManagedUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        nextStatus = u.status === 'banned' ? 'active' : 'banned';
+        return {
+          ...u,
+          status: nextStatus,
+          banReason:
+            nextStatus === 'banned'
+              ? reason?.trim() || 'Suspended by RGF Admin for policy review.'
+              : undefined
+        };
+      })
+    );
+    showToast(
+      nextStatus === 'banned'
+        ? `User ${userId} has been banned.`
+        : `User ${userId} has been unbanned.`
+    );
+  };
+
+  const handleAdminDeleteUser = (userId: string) => {
+    setManagedUsers((prev) => prev.filter((u) => u.id !== userId));
+    setSupportMessages((prev) => {
+      const next = prev.filter((m) => (m.userId || userProfile.memberId) !== userId);
+      broadcastSupportMessages(next);
+      return next;
+    });
+    setRequests((prev) => prev.filter((r) => r.userId !== userId));
+    if (userId === userProfile.memberId) {
+      setActiveUserDeleted(true);
+      setWalletBalance(0);
+      setLivestockValue(0);
+      setTotalEarnings(0);
+      setTodayTaskIncome(0);
+      setHasDeposited(false);
+      setActivePlanId(null);
+      setFeedingRoundsDone(0);
+      setWorkRecords([]);
+      setTransactions([]);
+    }
+    showToast(`Deleted user ${userId}.`);
+  };
+
+  const handleAdminCreateUser = (
+    fullName: string,
+    email: string,
+    phone: string,
+    initialBalance: number
+  ) => {
+    const cleanName = fullName.trim();
+    if (!cleanName) {
+      showToast('Enter user full name.');
+      return;
+    }
+    const newId = `RGF-${Math.floor(1000 + Math.random() * 9000)}`;
+    const newUser: ManagedUser = {
+      id: newId,
+      fullName: cleanName,
+      email: email.trim(),
+      phone: phone.trim() || '+60',
+      walletBalance: Math.max(0, Number(initialBalance) || 0),
+      totalEarnings: 0,
+      activePlanId: null,
+      status: 'active',
+      createdAt: new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    };
+    setManagedUsers((prev) => [newUser, ...prev]);
+    const welcomeMsg: SupportChatMessage = {
+      id: `msg-${Date.now()}`,
+      userId: newId,
+      sender: 'admin',
+      senderName: 'RGF Live Support Admin',
+      text: `Hello ${cleanName}! Welcome to RGF Royal Goat Farm support desk.`,
+      timestamp: 'Now',
+      readByAdmin: true,
+      readByUser: false
+    };
+    setSupportMessages((prev) => {
+      const next = [...prev, welcomeMsg];
+      broadcastSupportMessages(next);
+      return next;
+    });
+    showToast(`Created user ${cleanName} (${newId}).`);
+  };
+
+  const handleAdminSwitchActiveUser = (userId: string) => {
+    const target = managedUsers.find((u) => u.id === userId);
+    if (!target) return;
+    setActiveUserDeleted(false);
+    setUserProfile((prev) => ({
+      ...prev,
+      memberId: target.id,
+      fullName: target.fullName,
+      email: target.email,
+      phone: target.phone
+    }));
+    setProfileNameInput(target.fullName);
+    setProfileEmailInput(target.email);
+    setProfilePhoneInput(target.phone);
+    setWalletBalance(target.walletBalance);
+    setTotalEarnings(target.totalEarnings);
+    setActivePlanId(target.activePlanId);
+    setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
+    showToast(`Switched user preview to ${target.fullName} (${target.id}).`);
   };
 
   const handleAdminAssignPlan = (planId: string | null) => {
@@ -1082,12 +1683,162 @@ export default function App() {
     if (emailMatches && passMatches) {
       setAdminOpen(true);
       setShowAdminLoginModal(false);
-      setAdminEmailInput('');
+      setAdminEmailInput(siteConfig.adminEmail);
       setAdminPasscodeInput('');
       setAdminLoginError('');
     } else {
       setAdminLoginError('Invalid admin email or password.');
     }
+  };
+
+  // ==================== USER LOGIN, QUICK REGISTER & LOGOUT ====================
+  const applyAuthenticatedMember = (target: ManagedUser) => {
+    setActiveUserDeleted(false);
+    setUserProfile({
+      memberId: target.id,
+      fullName: target.fullName,
+      email: target.email,
+      phone: target.phone,
+      loginPassword: target.loginPassword || '123456',
+      fundPassword: target.fundPassword || '',
+      avatarLogo: target.avatarLogo || LOGOS.darkGreenGold,
+      boundAccounts: Array.isArray(target.boundAccounts) ? target.boundAccounts : []
+    });
+    setProfileNameInput(target.fullName);
+    setProfileEmailInput(target.email);
+    setProfilePhoneInput(target.phone);
+    setWalletBalance(target.walletBalance);
+    setTotalEarnings(target.totalEarnings);
+    setActivePlanId(target.activePlanId);
+    setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
+    setIsAuthenticated(true);
+    setScreen('home');
+  };
+
+  const handleUserLogin = (identifier: string, password: string): string | null => {
+    const cleanId = identifier.trim().toLowerCase();
+    const target = managedUsers.find(
+      (u) =>
+        u.id.toLowerCase() === cleanId ||
+        (u.phone && u.phone.replace(/\s+/g, '').toLowerCase() === cleanId.replace(/\s+/g, '')) ||
+        (u.email && u.email.toLowerCase() === cleanId)
+    );
+    if (!target) {
+      return 'Account not found. Try RGF-5647 or create a new account.';
+    }
+    const expectedPass = target.loginPassword || '123456';
+    if (password !== expectedPass) {
+      return 'Incorrect password. Please try again.';
+    }
+    if (target.status === 'banned') {
+      return target.banReason || 'Account restricted. Please contact Live Support.';
+    }
+    applyAuthenticatedMember(target);
+    showToast(`Welcome back, ${target.fullName} (${target.id})!`);
+    return null;
+  };
+
+  const handleQuickUserLogin = (userId: string): string | null => {
+    const target = managedUsers.find((u) => u.id === userId);
+    if (!target) return 'Selected account not found.';
+    if (target.status === 'banned') {
+      return target.banReason || 'Account restricted. Please contact Live Support.';
+    }
+    applyAuthenticatedMember(target);
+    showToast(`Signed in as ${target.fullName} (${target.id})!`);
+    return null;
+  };
+
+  const handleUserRegister = (payload: {
+    memberId: string;
+    fullName: string;
+    phone: string;
+    email: string;
+    password: string;
+    fundPassword: string;
+    referralCode: string;
+    avatarLogo: string;
+  }): string | null => {
+    const cleanName = payload.fullName.trim();
+    const cleanPhone = payload.phone.trim();
+    const cleanEmail = payload.email.trim();
+    const cleanPass = payload.password;
+
+    if (cleanName.length < 2) {
+      return 'Please enter your full name.';
+    }
+    if (cleanPhone.replace(/[^0-9]/g, '').length < 6 && !cleanEmail) {
+      return 'Please enter a valid phone number or email address.';
+    }
+    if (cleanPass.length < 4) {
+      return 'Password must be at least 4 characters.';
+    }
+
+    const duplicate = managedUsers.some(
+      (u) =>
+        u.id.toLowerCase() === payload.memberId.toLowerCase() ||
+        (cleanEmail && u.email.toLowerCase() === cleanEmail.toLowerCase())
+    );
+    if (duplicate) {
+      return 'This Member ID or email is already registered. Tap New ID or Sign In.';
+    }
+
+    const newUser: ManagedUser = {
+      id: payload.memberId,
+      fullName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone || '+60',
+      walletBalance: 0,
+      totalEarnings: 0,
+      activePlanId: null,
+      status: 'active',
+      createdAt: new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      }),
+      loginPassword: cleanPass,
+      fundPassword: payload.fundPassword.trim(),
+      avatarLogo: payload.avatarLogo || LOGOS.darkGreenGold,
+      referralCode: payload.referralCode.trim(),
+      boundAccounts: []
+    };
+
+    setManagedUsers((prev) => [newUser, ...prev]);
+    setFeedingRoundsDone(0);
+    setTodayTaskIncome(0);
+    setWorkRecords([]);
+    setTransactions([]);
+    setLivestockValue(0);
+    setEarningsClaimedToday(false);
+    setCheckedInToday(false);
+    setRanchTasks(DEFAULT_RANCH_TASKS);
+
+    const welcomeMsg: SupportChatMessage = {
+      id: `msg-${Date.now()}`,
+      userId: newUser.id,
+      sender: 'admin',
+      senderName: 'RGF Live Support Admin',
+      text: `Welcome ${cleanName} (${newUser.id})! Your RGF Royal Goat Farm account is active.`,
+      timestamp: 'Now',
+      readByAdmin: true,
+      readByUser: false
+    };
+    setSupportMessages((prev) => {
+      const next = [...prev, welcomeMsg];
+      broadcastSupportMessages(next);
+      return next;
+    });
+
+    applyAuthenticatedMember(newUser);
+    showToast(`Account created! Welcome ${cleanName} (${newUser.id}).`);
+    return null;
+  };
+
+  const handleUserLogout = () => {
+    setIsAuthenticated(false);
+    setScreen('home');
+    showToast('Signed out cleanly. Sign in anytime with your Member ID or Phone.');
   };
 
   const visibleRanchTasks = ranchTasks.filter((t) => t.enabled);
@@ -1215,6 +1966,12 @@ export default function App() {
           onAdminResetUserToZero={handleAdminResetUserToZero}
           onAdminResetDailyProgress={handleAdminResetDailyProgress}
           onResetAllDefaults={handleResetAllDefaults}
+          userProfile={userProfile}
+          managedUsers={managedUsers}
+          onAdminToggleBanUser={handleAdminToggleBanUser}
+          onAdminDeleteUser={handleAdminDeleteUser}
+          onAdminCreateUser={handleAdminCreateUser}
+          onAdminSwitchActiveUser={handleAdminSwitchActiveUser}
           onClose={() => {
             setAdminOpen(false);
             exitAdminUrl();
@@ -1225,11 +1982,22 @@ export default function App() {
     );
   }
 
+  const currentManagedUser = managedUsers.find((u) => u.id === userProfile.memberId) || null;
+  const userUnreadSupportCount = supportMessages.filter(
+    (m) =>
+      m.sender === 'admin' &&
+      !m.readByUser &&
+      (m.userId || userProfile.memberId) === userProfile.memberId
+  ).length;
+  const activeUserChatMessages = supportMessages.filter(
+    (m) => (m.userId || userProfile.memberId) === userProfile.memberId
+  );
+
   if (siteConfig.maintenanceMode) {
     return (
-      <div className="min-h-screen bg-[#eef3ec] flex items-center justify-center p-4 text-[#132a1c]">
+      <div className="min-h-screen w-full overflow-x-hidden bg-[#eef3ec] flex items-center justify-center p-4 text-[#132a1c]">
         {adminAuthModal}
-        <div className="bg-white border border-[#cde0d1] rounded-3xl p-6 max-w-[380px] w-full text-center space-y-4 shadow-md">
+        <div className="bg-white border border-[#cde0d1] rounded-3xl p-6 max-w-[360px] w-full mx-auto text-center space-y-4 shadow-md">
           <img
             src={LOGOS.darkGreenGold}
             alt={siteConfig.brandName}
@@ -1239,24 +2007,88 @@ export default function App() {
             <h1 className="text-base font-extrabold text-[#14532d]">{siteConfig.brandName}</h1>
             <p className="text-xs text-[#4b6355] leading-relaxed">{siteConfig.maintenanceMessage}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAdminLoginModal(true)}
-            className="px-4 py-2 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Admin Login</span>
-          </button>
         </div>
       </div>
     );
   }
 
+  if (activeUserDeleted || currentManagedUser?.status === 'banned') {
+    return (
+      <div className="min-h-screen w-full overflow-x-hidden bg-[#eef3ec] flex items-center justify-center p-4 text-[#132a1c]">
+        {adminAuthModal}
+        <div className="bg-white border border-[#fecaca] rounded-3xl p-6 max-w-[380px] w-full mx-auto text-center space-y-4 shadow-md">
+          <img
+            src={LOGOS.darkGreenGold}
+            alt={siteConfig.brandName}
+            className="w-16 h-16 rounded-full mx-auto object-cover border-2 border-[#ef4444]"
+          />
+          <div className="space-y-1.5">
+            <h1 className="text-base font-extrabold text-[#991b1b]">
+              {activeUserDeleted ? 'Account Removed' : 'Account Suspended'}
+            </h1>
+            <p className="text-xs text-[#4b6355] leading-relaxed">
+              {activeUserDeleted
+                ? 'This member account has been removed from RGF Royal Goat Farm.'
+                : currentManagedUser?.banReason ||
+                  'Your account has been temporarily restricted. Please contact 24/7 Live Support.'}
+            </p>
+          </div>
+          {!activeUserDeleted ? (
+            <button
+              type="button"
+              onClick={() => {
+                handleMarkSupportReadByUser();
+                setActiveModal('help');
+              }}
+              className="w-full px-4 py-2.5 rounded-xl bg-[#16a34a] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Contact Live Support</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveUserDeleted(false);
+                setUserProfile(DEFAULT_USER_PROFILE);
+                setManagedUsers(DEFAULT_MANAGED_USERS);
+              }}
+              className="w-full px-4 py-2.5 rounded-xl bg-[#16a34a] text-white text-xs font-extrabold"
+            >
+              Start Fresh Member Session
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        {adminAuthModal}
+        {toast && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[450px] z-[70] bg-[#14532d] text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 border border-emerald-400/30">
+            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+            <p className="text-xs font-semibold leading-snug">{toast}</p>
+          </div>
+        )}
+        <AuthScreen
+          siteConfig={siteConfig}
+          managedUsers={managedUsers}
+          onLogin={handleUserLogin}
+          onQuickUserLogin={handleQuickUserLogin}
+          onRegister={handleUserRegister}
+        />
+      </>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#eef3ec] text-[#132a1c] flex justify-center">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#eef3ec] text-[#132a1c] flex justify-center">
       {adminAuthModal}
       {/* Clean Responsive Web App Shell (No fake phone frame or 9:41 bar) */}
-      <div className="w-full max-w-[480px] md:max-w-[540px] min-h-screen bg-[#f7f9f5] sm:border-x sm:border-[#dce6de] sm:shadow-sm flex flex-col relative">
+      <div className="w-full max-w-[480px] md:max-w-[540px] min-h-screen bg-[#f7f9f5] sm:border-x sm:border-[#dce6de] sm:shadow-sm flex flex-col relative overflow-x-hidden">
 
         {/* Toast Feedback */}
         {toast && (
@@ -1334,45 +2166,14 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Hero Banner Card with Goat Farm Logo Scene */}
-              <div className="mx-3.5 relative rounded-2xl overflow-hidden border border-[#cde0d1] border-b-[3px] bg-white shadow-sm min-h-[168px] flex items-stretch">
-                <div className="absolute inset-0 bg-[#e8f5e9]">
-                  <img
-                    src={LOGOS.goatFarmWide}
-                    alt="Royal Goat Farm Pasture"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-right animate-float-gentle"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#f4faf5] via-[#f4faf5]/94 to-transparent w-[68%]" />
-                </div>
-
-                <div className="relative z-10 p-4 flex flex-col justify-between w-[63%]">
-                  <div>
-                    <h2 className="text-[17px] font-extrabold text-[#14532d] leading-[1.18] tracking-tight">
-                      {siteConfig.heroTitle}
-                    </h2>
-                    <p className="text-[11px] text-[#3f5949] font-medium mt-1.5 leading-snug">
-                      {siteConfig.heroSubtitle}
-                    </p>
-                  </div>
-                  <div className="mt-3">
-                    <button
-                      onClick={() => {
-                        setIncomeTab('dairy');
-                        navigateTo('ranch');
-                      }}
-                      className="relative overflow-hidden bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] active:border-b-0 active:translate-y-[2px] text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-all inline-flex items-center gap-1.5"
-                    >
-                      <span className="absolute inset-y-0 w-10 bg-white/25 animate-shine-sweep pointer-events-none" />
-                      <span className="relative">{siteConfig.heroButtonText}</span>
-                      <ArrowRight className="w-3.5 h-3.5 relative" />
-                    </button>
-                    <p className="text-[10.5px] font-semibold text-[#14532d] mt-2">
-                      {siteConfig.heroStatusText}
-                    </p>
-                  </div>
-                </div>
-              </div>
+              {/* Interactive Multi-Slide Hero Goat Farm Slider (Photo Slides + Live Animated Goat Grazing Video & Voice -> Opens Income Plans) */}
+              <HeroFarmSlider
+                siteConfig={siteConfig}
+                onOpenIncomePlans={(tab) => {
+                  setIncomeTab(tab || 'dairy');
+                  navigateTo('income');
+                }}
+              />
 
               {/* 2D Tactile Total Livestock Value & Daily Tasks Cards */}
               <div className="mx-3.5 grid grid-cols-2 gap-2.5">
@@ -1417,8 +2218,38 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 6 Quick Action Cards (3x2 Animated 2D Grid) */}
+              {/* Quick Action Cards (Deposit & Withdraw First, 3x3 Animated 2D Grid) */}
               <div className="mx-3.5 grid grid-cols-3 gap-2.5">
+                <button
+                  onClick={() => openDepositFlow()}
+                  className="relative overflow-hidden bg-gradient-to-b from-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                >
+                  <span className="h-[72px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                    <QuickActionIcon type="deposit" />
+                  </span>
+                  <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
+                    Deposit
+                  </span>
+                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
+                    Top-Up RM Wallet
+                  </span>
+                </button>
+
+                <button
+                  onClick={openWithdrawFlow}
+                  className="relative overflow-hidden bg-gradient-to-b from-[#fffbeb] to-[#fef3c7] border border-[#fcd34d] border-b-[3px] hover:border-[#f59e0b] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                >
+                  <span className="h-[72px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                    <QuickActionIcon type="withdraw" />
+                  </span>
+                  <span className="text-[11.5px] font-extrabold text-[#92400e] mt-1 leading-tight">
+                    Withdraw
+                  </span>
+                  <span className="text-[9.5px] text-[#b45309] font-semibold mt-0.5 leading-tight">
+                    Cash Out Payout
+                  </span>
+                </button>
+
                 <button
                   onClick={() => setActiveModal('checkin')}
                   className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
@@ -1513,9 +2344,9 @@ export default function App() {
                   }}
                   className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
-                  {supportMessages.filter((m) => m.sender === 'admin' && !m.readByUser).length > 0 && (
+                  {userUnreadSupportCount > 0 && (
                     <span className="absolute top-2 right-2 bg-[#ef4444] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
-                      {supportMessages.filter((m) => m.sender === 'admin' && !m.readByUser).length}
+                      {userUnreadSupportCount}
                     </span>
                   )}
                   <span className="transition-transform duration-200 group-hover:scale-105">
@@ -1526,6 +2357,21 @@ export default function App() {
                   </span>
                   <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
                     24/7 Live Support
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => navigateTo('profile')}
+                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                >
+                  <span className="transition-transform duration-200 group-hover:scale-105">
+                    <QuickActionIcon type="profile" />
+                  </span>
+                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
+                    My Account
+                  </span>
+                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
+                    Profile &amp; Bind
                   </span>
                 </button>
               </div>
@@ -1587,33 +2433,6 @@ export default function App() {
               </div>
 
               <div className="px-4 space-y-4">
-                {!canProcessPlanWork && (
-                  <div className="bg-[#fffbeb] border border-[#fde68a] rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Lock className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[#92400e]">
-                          {!hasDeposited
-                            ? 'Deposit Required to Unlock Feeding Bonus'
-                            : 'Activate a Ranch Plan to Unlock Feeding Bonus'}
-                        </p>
-                        <p className="text-[11px] text-[#78350f] mt-0.5 leading-snug">
-                          {!hasDeposited
-                            ? 'Without a verified deposit and active plan, task bonus processing is locked.'
-                            : 'Choose and activate an investment plan on Ranch to earn feeding rewards.'}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => (!hasDeposited ? openDepositFlow(siteConfig.minDeposit) : navigateTo('ranch'))}
-                      className="px-3 py-2 rounded-xl bg-[#b45309] text-white text-[11px] font-extrabold shrink-0"
-                    >
-                      {!hasDeposited ? 'Deposit' : 'Select Plan'}
-                    </button>
-                  </div>
-                )}
-
                 {/* Feeding Task Main Card with Animated Real Goat Herd Showcase */}
                 <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs">
                   <RealGoatHerdShowcase
@@ -1625,40 +2444,51 @@ export default function App() {
                     activeTaskReward={activeTaskReward}
                   />
                   <div className="p-4 space-y-3 text-center">
-                    <div className="flex items-center justify-between gap-2 text-left bg-[#f4faf5] border border-[#cde0d1] rounded-xl px-3 py-2">
-                      <div className="min-w-0">
-                        <p className="text-[12px] font-extrabold text-[#132a1c] truncate">
-                          {canProcessPlanWork ? activePlanName : 'Feed Royal Goat Herd (Boer & Saanen)'}
-                        </p>
-                        <p className="text-[10.5px] text-[#4b6355] font-semibold tabular-nums">
-                          {canProcessPlanWork
-                            ? `Daily Limit: ${maxFeedingRounds} Tasks • RM ${activeTaskReward.toFixed(2)} / task (RM ${(maxFeedingRounds * activeTaskReward).toFixed(2)}/day)`
-                            : 'Locked: Deposit & activate an RGF plan to unlock daily tasks'}
-                        </p>
+                    <div className="grid grid-cols-3 gap-2 text-left bg-[#f4faf5] border border-[#cde0d1] rounded-xl p-2.5 tabular-nums">
+                      <div>
+                        <span className="text-[9.5px] font-bold text-[#5c7264] block">Active Plan</span>
+                        <strong className="text-[11.5px] font-extrabold text-[#14532d] block truncate">
+                          {activePlan ? (activePlan.levelCode || activePlan.name) : 'None'}
+                        </strong>
                       </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#dcfce7] text-[#14532d] text-[11px] font-extrabold tabular-nums shrink-0">
-                        {Math.min(feedingRoundsDone, maxFeedingRounds)}/{maxFeedingRounds}
-                      </span>
+                      <div>
+                        <span className="text-[9.5px] font-bold text-[#5c7264] block">Unit / Daily</span>
+                        <strong className="text-[11.5px] font-extrabold text-[#132a1c] block">
+                          RM {activeTaskReward.toFixed(2)} • RM {(maxFeedingRounds * activeTaskReward).toFixed(0)}
+                        </strong>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9.5px] font-bold text-[#5c7264] block">Daily Tasks</span>
+                        <strong className="text-[11.5px] font-extrabold text-[#15803d] block">
+                          {Math.min(feedingRoundsDone, maxFeedingRounds)} / {maxFeedingRounds}
+                        </strong>
+                      </div>
                     </div>
 
                     <button
-                      onClick={handleStartFeedingWork}
+                      onClick={() => {
+                        if (!canProcessPlanWork) {
+                          navigateTo('ranch');
+                          return;
+                        }
+                        handleStartFeedingWork();
+                      }}
                       disabled={canProcessPlanWork && feedingRoundsDone >= maxFeedingRounds}
                       className={`relative overflow-hidden w-full font-extrabold text-[13px] py-3.5 rounded-xl border-b-[4px] active:border-b active:translate-y-[2px] shadow-sm transition-all flex items-center justify-center gap-2 ${
                         !canProcessPlanWork
-                          ? 'bg-[#fef3c7] border border-[#f59e0b] border-b-[#d97706] text-[#92400e] hover:bg-[#fde68a]'
+                          ? 'bg-[#14532d] hover:bg-[#166534] border-[#052e16] text-white'
                           : feedingRoundsDone >= maxFeedingRounds
                           ? 'bg-[#dce6de] border-[#9fb5a5] text-[#4b6355] cursor-default'
                           : 'bg-[#16a34a] hover:bg-[#15803d] border-[#14532d] text-white'
                       }`}
                     >
-                      {canProcessPlanWork && feedingRoundsDone < maxFeedingRounds && (
+                      {(!canProcessPlanWork || feedingRoundsDone < maxFeedingRounds) && (
                         <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
                       )}
                       {!canProcessPlanWork ? (
                         <>
-                          <Lock className="w-4 h-4 relative" />
-                          <span className="relative">{!hasDeposited ? 'Deposit Now to Unlock' : 'Activate Plan to Start'}</span>
+                          <ArrowRight className="w-4 h-4 relative" />
+                          <span className="relative">Select a Ranch Plan to Start Daily Tasks</span>
                         </>
                       ) : feedingRoundsDone >= maxFeedingRounds ? (
                         <>
@@ -1679,84 +2509,122 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Plan-Based Daily Task Queue (Exact Number of Tasks Admin Set for Active Plan) */}
-                {canProcessPlanWork && maxFeedingRounds > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-[13px] font-extrabold text-[#132a1c]">
-                        Today&apos;s Plan Task Schedule ({Math.min(feedingRoundsDone, maxFeedingRounds)} / {maxFeedingRounds})
-                      </h3>
-                      <span className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
-                        Earned: RM {todayTaskIncome.toFixed(2)}
-                      </span>
-                    </div>
-
+                {/* Plan-Based Daily Task Queue (Windowed for up to 600 tasks/day) */}
+                {canProcessPlanWork && maxFeedingRounds > 0 && (() => {
+                  const pageSize = 10;
+                  const totalPages = Math.max(1, Math.ceil(maxFeedingRounds / pageSize));
+                  const defaultPage = Math.min(
+                    totalPages - 1,
+                    Math.floor(Math.min(feedingRoundsDone, maxFeedingRounds - 1) / pageSize)
+                  );
+                  const activePage = Math.min(totalPages - 1, Math.max(0, taskQueuePage || defaultPage));
+                  const startIdx = activePage * pageSize;
+                  const endIdx = Math.min(maxFeedingRounds, startIdx + pageSize);
+                  const paddockImgs = [
+                    LOGOS.goatFarmWide,
+                    LOGOS.rgfSilhouettes,
+                    LOGOS.emeraldMeadowCrest,
+                    LOGOS.sunsetBarnCrest,
+                    LOGOS.goldLaurelBadge
+                  ];
+                  return (
                     <div className="space-y-2">
-                      {Array.from({ length: maxFeedingRounds }).map((_, idx) => {
-                        const taskNum = idx + 1;
-                        const isDone = idx < feedingRoundsDone;
-                        const isCurrent = idx === feedingRoundsDone;
-                        const paddockImgs = [
-                          LOGOS.goatFarmWide,
-                          LOGOS.rgfSilhouettes,
-                          LOGOS.emeraldMeadowCrest,
-                          LOGOS.sunsetBarnCrest,
-                          LOGOS.goldLaurelBadge
-                        ];
-                        const thumb = paddockImgs[idx % paddockImgs.length];
-                        return (
-                          <div
-                            key={`plan-task-${taskNum}`}
-                            className={`rounded-2xl p-2.5 border border-b-[3px] flex items-center justify-between gap-2.5 transition-all ${
-                              isDone
-                                ? 'bg-[#edf9f0] border-[#86efac]'
-                                : isCurrent
-                                ? 'bg-white border-[#16a34a] ring-1 ring-[#16a34a]/25 shadow-xs'
-                                : 'bg-white/75 border-[#dce6de] opacity-80'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-11 h-11 rounded-xl overflow-hidden border border-[#cde0d1] shrink-0 bg-[#f7faf7]">
-                                <img
-                                  src={thumb}
-                                  alt={`Task ${taskNum}`}
-                                  referrerPolicy="no-referrer"
-                                  className={`w-full h-full object-cover ${isCurrent ? 'animate-herd-breath' : ''}`}
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-[12px] font-extrabold text-[#132a1c] truncate">
-                                  Goat Feeding Task #{taskNum}
-                                </p>
-                                <p className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
-                                  Reward: +RM {activeTaskReward.toFixed(2)} to Wallet
-                                </p>
-                              </div>
-                            </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[13px] font-extrabold text-[#132a1c]">
+                          Today&apos;s Task Queue ({Math.min(feedingRoundsDone, maxFeedingRounds)} / {maxFeedingRounds})
+                        </h3>
+                        <span className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
+                          Earned: RM {todayTaskIncome.toFixed(2)}
+                        </span>
+                      </div>
 
-                            {isDone ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-[#16a34a] text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0">
-                                Completed <Check className="w-3 h-3" />
-                              </span>
-                            ) : isCurrent ? (
-                              <button
-                                type="button"
-                                onClick={handleStartFeedingWork}
-                                className="px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-2 border-[#052e16] active:translate-y-[1px] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 shadow-2xs"
-                              >
-                                Process <ArrowRight className="w-3 h-3" />
-                              </button>
-                            ) : (
-                              <span className="px-2.5 py-1 rounded-lg bg-[#edf2ee] text-[#64796c] text-[10.5px] font-bold shrink-0">
-                                Queued
-                              </span>
-                            )}
+                      {totalPages > 1 && (
+                        <div className="flex items-center justify-between bg-[#edf6ef] border border-[#cde0d1] rounded-xl px-3 py-1.5 text-[11px] font-bold text-[#14532d]">
+                          <span>
+                            Tasks {startIdx + 1}–{endIdx} of {maxFeedingRounds}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={activePage === 0}
+                              onClick={() => setTaskQueuePage(Math.max(0, activePage - 1))}
+                              className="px-2 py-0.5 rounded-lg bg-white border border-[#cde0d1] disabled:opacity-40"
+                            >
+                              Prev
+                            </button>
+                            <button
+                              type="button"
+                              disabled={activePage >= totalPages - 1}
+                              onClick={() => setTaskQueuePage(Math.min(totalPages - 1, activePage + 1))}
+                              className="px-2 py-0.5 rounded-lg bg-white border border-[#cde0d1] disabled:opacity-40"
+                            >
+                              Next
+                            </button>
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        {Array.from({ length: endIdx - startIdx }).map((_, offset) => {
+                          const idx = startIdx + offset;
+                          const taskNum = idx + 1;
+                          const isDone = idx < feedingRoundsDone;
+                          const isCurrent = idx === feedingRoundsDone;
+                          const thumb = paddockImgs[idx % paddockImgs.length];
+                          return (
+                            <div
+                              key={`plan-task-${taskNum}`}
+                              className={`rounded-2xl p-2.5 border border-b-[3px] flex items-center justify-between gap-2.5 transition-all ${
+                                isDone
+                                  ? 'bg-[#edf9f0] border-[#86efac]'
+                                  : isCurrent
+                                  ? 'bg-white border-[#16a34a] ring-1 ring-[#16a34a]/25 shadow-xs'
+                                  : 'bg-white/75 border-[#dce6de] opacity-85'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-11 h-11 rounded-xl overflow-hidden border border-[#cde0d1] shrink-0 bg-[#f7faf7]">
+                                  <img
+                                    src={thumb}
+                                    alt={`Task ${taskNum}`}
+                                    referrerPolicy="no-referrer"
+                                    className={`w-full h-full object-cover ${isCurrent ? 'animate-herd-breath' : ''}`}
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-[12px] font-extrabold text-[#132a1c] truncate">
+                                    Goat Feeding Task #{taskNum}
+                                  </p>
+                                  <p className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
+                                    Reward: +RM {activeTaskReward.toFixed(2)} to Wallet
+                                  </p>
+                                </div>
+                              </div>
+
+                              {isDone ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-[#16a34a] text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0">
+                                  Completed <Check className="w-3 h-3" />
+                                </span>
+                              ) : isCurrent ? (
+                                <button
+                                  type="button"
+                                  onClick={handleStartFeedingWork}
+                                  className="px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-2 border-[#052e16] active:translate-y-[1px] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 shadow-2xs"
+                                >
+                                  Process <ArrowRight className="w-3 h-3" />
+                                </button>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-[#edf2ee] text-[#64796c] text-[10.5px] font-bold shrink-0">
+                                  Queued
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Record / Rekod */}
                 <div className="space-y-2.5">
@@ -1770,7 +2638,7 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {workRecords.map((rec) => (
+                      {workRecords.slice(0, 12).map((rec) => (
                         <div
                           key={rec.id}
                           className="bg-white border border-[#dce6de] rounded-xl px-3.5 py-2.5 flex items-center justify-between shadow-2xs"
@@ -1835,20 +2703,24 @@ export default function App() {
 
               <div className="px-5 pt-2 space-y-5">
                 {!canProcessPlanWork ? (
-                  <div className="bg-[#fffbeb] border border-[#fde68a] rounded-2xl p-5 text-center space-y-3">
-                    <Lock className="w-8 h-8 text-[#b45309] mx-auto" />
-                    <h3 className="text-sm font-extrabold text-[#92400e]">
-                      {!hasDeposited ? 'Deposit Required' : 'Active Plan Required'}
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-5 text-center space-y-3">
+                    <img
+                      src={LOGOS.darkGreenGold}
+                      alt="RGF"
+                      className="w-16 h-16 rounded-full mx-auto object-cover border-2 border-[#16a34a]"
+                    />
+                    <h3 className="text-sm font-extrabold text-[#132a1c]">
+                      Select an RGF Plan
                     </h3>
-                    <p className="text-xs text-[#78350f]">
-                      Order Processing bonus rewards are locked until you deposit and activate an investment plan.
+                    <p className="text-xs text-[#5c7264]">
+                      View plan packages on Ranch to start your daily goat feeding tasks.
                     </p>
                     <button
                       type="button"
-                      onClick={() => (!hasDeposited ? openDepositFlow(siteConfig.minDeposit) : navigateTo('ranch'))}
-                      className="w-full bg-[#b45309] text-white font-bold text-xs py-2.5 rounded-xl"
+                      onClick={() => navigateTo('ranch')}
+                      className="w-full bg-[#16a34a] text-white font-bold text-xs py-2.5 rounded-xl"
                     >
-                      {!hasDeposited ? 'Go to Deposit' : 'Choose a Ranch Plan'}
+                      View Ranch Plans
                     </button>
                   </div>
                 ) : (
@@ -2000,8 +2872,7 @@ export default function App() {
           )}
 
           {/* ---------------------------------------------------------------
-              SCREEN 4: INCOME · DAILY GOAT TASKS & WORKING HALL
-              (Swapped from Ranch into Income as requested)
+              SCREEN 4: INCOME · PLAN TASKS & DAILY GOAT TASKS
              --------------------------------------------------------------- */}
           {screen === 'income' && (
             <div className="space-y-3.5 pb-6">
@@ -2017,15 +2888,15 @@ export default function App() {
                   </button>
                   <div>
                     <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                      Daily Income &amp; Working Hall
+                      Income &amp; Plan Tasks
                     </h2>
                     <p className="text-[11px] text-[#5c7264]">
-                      Complete RGF farm tasks to earn daily yields
+                      Wallet: RM {walletBalance.toFixed(2)} • Tap plan to view or auto-buy
                     </p>
                   </div>
                 </div>
                 <img
-                  src={LOGOS.cleanSealAlt}
+                  src={LOGOS.darkGreenGold}
                   alt="RGF"
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 rounded-full border border-[#dce6de] object-cover"
@@ -2033,39 +2904,195 @@ export default function App() {
               </div>
 
               <div className="px-4 space-y-3.5">
-                {!canProcessPlanWork && (
-                  <div className="bg-[#fffbeb] border border-[#fde68a] rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Lock className="w-4 h-4 text-[#b45309] shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[#92400e]">
-                          {!hasDeposited
-                            ? 'Working Hall Locked — Deposit Required'
-                            : 'Working Hall Locked — Activate a Plan'}
-                        </p>
-                        <p className="text-[11px] text-[#78350f] mt-0.5 leading-snug">
-                          {!hasDeposited
-                            ? 'Deposit funds and activate an RGF goat plan to process tasks & daily yield.'
-                            : 'Activate a plan on Ranch to unlock Working Hall tasks & rewards.'}
-                        </p>
-                      </div>
-                    </div>
+                {/* 2D Segmented Toggle: R-Level Plan Tasks | Breeding Flock Plans */}
+                <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => {
+                      setIncomeTab('dairy');
+                      const first = tiers.find((t) => t.enabled && t.category === 'dairy');
+                      if (first) setSelectedTierId(first.id);
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
+                      incomeTab === 'dairy'
+                        ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
+                        : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
+                    }`}
+                  >
+                    R-Level Plans (Intern–R9)
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIncomeTab('breeding');
+                      const first = tiers.find((t) => t.enabled && t.category === 'breeding');
+                      if (first) setSelectedTierId(first.id);
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
+                      incomeTab === 'breeding'
+                        ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
+                        : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
+                    }`}
+                  >
+                    Breeding Flock (G1–G3)
+                  </button>
+                </div>
+
+                {/* Active Summary Card */}
+                <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[12px] text-[#4b6355]">
+                      Active: <strong className="text-[#132a1c]">{activePlanName}</strong>
+                    </p>
                     <button
                       type="button"
-                      onClick={() => (!hasDeposited ? openDepositFlow(siteConfig.minDeposit) : navigateTo('ranch'))}
-                      className="px-3.5 py-2 rounded-xl bg-[#d97706] hover:bg-[#b45309] border-b-[3px] border-[#78350f] active:border-b active:translate-y-[2px] text-white text-[11px] font-extrabold shrink-0 transition-all"
+                      onClick={() => navigateTo('ranch')}
+                      className="text-[10.5px] font-extrabold text-[#15803d] bg-[#edf6ef] px-2.5 py-1 rounded-lg border border-[#cde0d1] shrink-0"
                     >
-                      {!hasDeposited ? 'Deposit' : 'Ranch'}
+                      Income Table →
                     </button>
                   </div>
+                  <p className="text-[12px] text-[#4b6355]">
+                    Active Stock: <strong className="text-[#132a1c]">{activeStockText}</strong>
+                  </p>
+                  <div className="flex items-center justify-between pt-0.5">
+                    <p className="text-[12px] text-[#4b6355] tabular-nums">
+                      Daily Income: <strong className="text-[#15803d]">RM {dailyReturnAmount.toFixed(2)}</strong>
+                    </p>
+                    <p className="text-[11px] text-[#4b6355] tabular-nums">
+                      Daily Tasks: <strong className="text-[#132a1c]">{maxFeedingRounds} Tasks</strong>
+                    </p>
+                  </div>
+                </div>
+
+                {/* Plan Task Cards with RGF Goat Logo Badges */}
+                <div className="space-y-3">
+                  {visibleTiers.map((tier) => {
+                    const isSelected = selectedTier?.id === tier.id;
+                    const isActive = activePlanId === tier.id;
+                    const canAfford = walletBalance >= tier.minAmount && tier.minAmount > 0;
+                    const dailyIncome = Number((tier.maxRounds * tier.taskReward).toFixed(2));
+                    return (
+                      <div
+                        key={tier.id}
+                        onClick={() => handlePlanCardClick(tier)}
+                        className={`relative rounded-2xl p-3.5 border border-b-[3px] transition cursor-pointer ${
+                          isActive
+                            ? 'bg-[#dcfce7] border-[#15803d] ring-1 ring-[#15803d]/40 shadow-sm'
+                            : isSelected
+                            ? 'bg-[#ecf7ee] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-xs'
+                            : 'bg-white border-[#cde0d1] hover:border-[#9dc4a8]'
+                        }`}
+                      >
+                        {tier.featured && !isActive && (
+                          <span className="absolute -top-2.5 right-3 bg-[#ea580c] text-white text-[9.5px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
+                            Popular
+                          </span>
+                        )}
+                        {isActive && (
+                          <span className="absolute -top-2.5 right-3 bg-[#14532d] text-white text-[9.5px] font-extrabold px-2.5 py-0.5 rounded-full shadow-xs">
+                            Active Plan ✓
+                          </span>
+                        )}
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`w-16 h-16 rounded-2xl overflow-hidden border-2 shrink-0 shadow-2xs bg-[#f7f9f5] ${
+                              isSelected || isActive ? 'border-[#16a34a]' : 'border-[#cde0d1]'
+                            }`}
+                          >
+                            <img
+                              src={tier.logoSrc}
+                              alt={tier.name}
+                              referrerPolicy="no-referrer"
+                              className={`w-full h-full object-cover ${
+                                isSelected || tier.featured ? 'animate-herd-breath' : ''
+                              }`}
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              {tier.levelCode && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#14532d] text-white text-[10px] font-extrabold shrink-0">
+                                  {tier.levelCode}
+                                </span>
+                              )}
+                              <h3 className="text-[13px] font-extrabold text-[#132a1c] leading-tight truncate">
+                                {tier.name}
+                              </h3>
+                            </div>
+                            <p className="text-[10.5px] text-[#5c7264] mt-0.5 truncate">{tier.stockLabel}</p>
+
+                            <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-[#e1ebe3] text-[11px] tabular-nums">
+                              <div>
+                                <span className="text-[#64796c] block text-[9.5px]">Plan Price</span>
+                                <strong className="text-[#132a1c]">
+                                  {tier.minAmount === 0 ? 'Free' : `RM ${tier.minAmount.toLocaleString()}`}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-[#64796c] block text-[9.5px]">Daily Income</span>
+                                <strong className="text-[#15803d]">RM {dailyIncome.toLocaleString()}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[#64796c] block text-[9.5px]">Daily Tasks</span>
+                                <strong className="text-[#132a1c]">{tier.maxRounds} Tasks</strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 mt-2 text-[10px] font-bold tabular-nums">
+                              <span className="bg-[#fefce8] text-[#854d0e] px-2 py-0.5 rounded-md border border-[#fde047]">
+                                RM {tier.taskReward.toFixed(2)} / Task
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md ${
+                                  isActive
+                                    ? 'bg-[#14532d] text-white'
+                                    : canAfford
+                                    ? 'bg-[#16a34a] text-white'
+                                    : 'bg-[#edf6ef] text-[#3f5949]'
+                                }`}
+                              >
+                                {isActive
+                                  ? 'Active'
+                                  : canAfford
+                                  ? 'Buy Now →'
+                                  : 'View Details'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Plan Action CTA */}
+                {selectedTier && (
+                  <button
+                    onClick={() => handlePlanCardClick(selectedTier)}
+                    className="relative overflow-hidden w-full bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-[13px] py-3.5 rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+                  >
+                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    <span className="relative">
+                      {walletBalance >= selectedTier.minAmount && selectedTier.minAmount > 0
+                        ? `Buy & Activate ${selectedTier.levelCode || selectedTier.name} (RM ${selectedTier.minAmount.toLocaleString()})`
+                        : `View ${selectedTier.levelCode || selectedTier.name} Plan Details`}
+                    </span>
+                    <ArrowRight className="w-4 h-4 relative" />
+                  </button>
                 )}
 
                 {/* Active Task Duty Progress Card */}
                 <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[13px] font-extrabold text-[#132a1c]">
-                      Active Task Duty • {activePlan ? activePlan.name : 'Plan Required'}
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[13px] font-extrabold text-[#132a1c] truncate">
+                      Active Task Duty • {activePlan ? activePlan.name : 'Select a Plan'}
                     </h3>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('tasks')}
+                      className="text-[10.5px] font-extrabold text-[#15803d] bg-[#edf6ef] px-2.5 py-1 rounded-lg border border-[#cde0d1] shrink-0"
+                    >
+                      Daily Tasks →
+                    </button>
                   </div>
                   <p className="text-[11px] text-[#5c7264] tabular-nums">
                     Current Task Progress: {completedRanchCount} / {totalProgressGoal} Tasks Done today
@@ -2083,77 +3110,86 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Live Royal Goat Task Cards */}
+                {/* Live Royal Goat Task Cards (Strictly within Active Plan's Daily Profit Cap) */}
                 <div className="space-y-2.5">
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-[13px] font-extrabold text-[#132a1c]">
                       Live Royal Goat Task Cards
                     </h3>
-                    <span className="text-[10.5px] text-[#5c7264]">(Daily Work / Task List)</span>
+                    <span className="text-[10.5px] font-semibold text-[#15803d] tabular-nums">
+                      {activePlan
+                        ? `Today Earned: RM ${todayTaskIncome.toFixed(2)} / RM ${dailyReturnAmount.toFixed(2)}`
+                        : 'Select a Plan First'}
+                    </span>
                   </div>
 
                   <div className="space-y-2.5">
-                    {visibleRanchTasks.map((task) => (
-                      <div
-                        key={task.id}
-                        className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-14 h-14 rounded-xl overflow-hidden border border-[#cfe3d3] bg-[#f7faf7] shrink-0 shadow-2xs">
-                            <img
-                              src={task.imgSrc}
-                              alt={task.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover object-center animate-herd-breath"
-                            />
+                    {visibleRanchTasks.map((task) => {
+                      const planReward = getRanchTaskEffectiveReward(task);
+                      return (
+                        <div
+                          key={task.id}
+                          className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden border border-[#cfe3d3] bg-[#f7faf7] shrink-0 shadow-2xs">
+                              <img
+                                src={task.imgSrc}
+                                alt={task.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover object-center animate-herd-breath"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="text-[12.5px] font-bold text-[#132a1c] truncate">
+                                {task.title}
+                              </h4>
+                              <p className="text-[10.5px] text-[#5c7264] truncate">({task.unit})</p>
+                              <p className="text-[11px] font-bold text-[#15803d] mt-0.5 tabular-nums">
+                                {activePlan && remainingPlanProfitToday <= 0 && task.status !== 'completed'
+                                  ? `Plan Cap Reached (RM ${dailyReturnAmount.toFixed(2)}/day)`
+                                  : `Earn RM ${planReward.toFixed(2)}`}
+                              </p>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <h4 className="text-[12.5px] font-bold text-[#132a1c] truncate">
-                              {task.title}
-                            </h4>
-                            <p className="text-[10.5px] text-[#5c7264] truncate">({task.unit})</p>
-                            <p className="text-[11px] font-bold text-[#15803d] mt-0.5 tabular-nums">
-                              Earn RM {task.reward.toFixed(2)}
-                            </p>
-                          </div>
-                        </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {task.status === 'completed' && (
-                            <span className="bg-[#16a34a] text-white text-[10.5px] font-bold px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
-                              Completed <Check className="w-3 h-3" />
-                            </span>
-                          )}
-                          {task.status === 'ready' && (
-                            <button
-                              onClick={() => handleRunRanchTask(task.id)}
-                              className={`border-b-2 active:translate-y-[1px] text-[10.5px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 shadow-xs transition ${
-                                canProcessPlanWork
-                                  ? 'bg-[#ea580c] hover:bg-[#c2410c] border-[#9a3412] text-white'
-                                  : 'bg-[#fef3c7] border-[#f59e0b] text-[#92400e]'
-                              }`}
-                            >
-                              {canProcessPlanWork ? (
-                                <>
-                                  Start Task (0/1) <ArrowRight className="w-3 h-3" />
-                                </>
-                              ) : (
-                                <>
-                                  <Lock className="w-3 h-3" /> Plan Lock
-                                </>
-                              )}
-                            </button>
-                          )}
-                          {task.status === 'locked' && (
-                            <span className="bg-[#edf2ee] text-[#64796c] text-[10.5px] font-semibold px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
-                              <Clock className="w-3 h-3" />
-                              {task.lockText || 'Locked'}
-                            </span>
-                          )}
-                          <ChevronRight className="w-4 h-4 text-[#8ca394]" />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {task.status === 'completed' && (
+                              <span className="bg-[#16a34a] text-white text-[10.5px] font-bold px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
+                                Completed <Check className="w-3 h-3" />
+                              </span>
+                            )}
+                            {task.status === 'ready' && (
+                              <button
+                                onClick={() => handleRunRanchTask(task.id)}
+                                className={`border-b-2 active:translate-y-[1px] text-[10.5px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 shadow-xs transition ${
+                                  canProcessPlanWork
+                                    ? 'bg-[#ea580c] hover:bg-[#c2410c] border-[#9a3412] text-white'
+                                    : 'bg-[#edf6ef] border-[#86efac] text-[#14532d]'
+                                }`}
+                              >
+                                {canProcessPlanWork ? (
+                                  <>
+                                    {planReward > 0 ? 'Start Task' : 'Check Unit'} <ArrowRight className="w-3 h-3" />
+                                  </>
+                                ) : (
+                                  <>
+                                    Select Plan <ArrowRight className="w-3 h-3" />
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            {task.status === 'locked' && (
+                              <span className="bg-[#edf2ee] text-[#64796c] text-[10.5px] font-semibold px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {task.lockText || 'Queued'}
+                              </span>
+                            )}
+                            <ChevronRight className="w-4 h-4 text-[#8ca394]" />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2176,10 +3212,10 @@ export default function App() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <h4 className="text-[12.5px] font-extrabold text-[#132a1c] leading-snug">
-                        {activePlan ? `${activePlan.name} — Active` : 'Royal Goat Unit — Awaiting Plan'}
+                        {activePlan ? `${activePlan.name} — Active` : 'Royal Goat Unit — View Daily Tasks'}
                       </h4>
                       <p className="text-[11px] text-[#4b6355] mt-1 tabular-nums">
-                        • Daily Earnings: <strong className="text-[#132a1c]">RM {dailyReturnAmount.toFixed(2)}</strong>
+                        • Daily Plan Profit Cap: <strong className="text-[#132a1c]">RM {dailyReturnAmount.toFixed(2)}</strong>
                       </p>
                       <p className="text-[11px] text-[#4b6355] tabular-nums">
                         • Feeding Rounds: <strong className="text-[#132a1c]">{feedingRoundsDone} / {maxFeedingRounds}</strong>
@@ -2189,31 +3225,30 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Bottom Claim CTA */}
+                {/* Bottom Claim Remaining Yield CTA */}
                 <button
                   onClick={handleClaimTodayRanchEarnings}
-                  disabled={earningsClaimedToday}
-                  className={`w-full font-bold text-[13px] py-3.5 rounded-xl shadow-sm transition ${
+                  disabled={earningsClaimedToday || (Boolean(activePlan) && remainingPlanProfitToday <= 0)}
+                  className={`w-full font-bold text-[13px] py-3.5 rounded-xl shadow-sm transition tabular-nums ${
                     !canProcessPlanWork || !activePlan
-                      ? 'bg-[#fef3c7] border border-[#f59e0b] text-[#92400e]'
-                      : earningsClaimedToday
+                      ? 'bg-[#edf6ef] border border-[#cde0d1] text-[#14532d]'
+                      : earningsClaimedToday || remainingPlanProfitToday <= 0
                       ? 'bg-[#dce6de] text-[#4b6355] cursor-default'
                       : 'bg-[#14532d] hover:bg-[#166534] border-b-[3px] border-[#052e16] active:translate-y-[1px] text-white'
                   }`}
                 >
                   {!canProcessPlanWork || !activePlan
-                    ? 'Deposit & Activate Plan to Claim Daily Yield'
-                    : earningsClaimedToday
-                    ? "Today's Task Earnings Claimed ✓"
-                    : `Claim Today's Task Earnings (RM ${dailyReturnAmount.toFixed(2)})`}
+                    ? 'Select a Ranch Plan to Claim Daily Yield'
+                    : earningsClaimedToday || remainingPlanProfitToday <= 0
+                    ? `Daily Plan Profit Complete (RM ${dailyReturnAmount.toFixed(2)} / RM ${dailyReturnAmount.toFixed(2)}) ✓`
+                    : `Claim Remaining Plan Yield (RM ${remainingPlanProfitToday.toFixed(2)})`}
                 </button>
               </div>
             </div>
           )}
 
           {/* ---------------------------------------------------------------
-              SCREEN 5: RANCH · ROYAL GOAT INVESTMENT TIERS & HERD PLANS
-              (Swapped from Income into Ranch as requested)
+              SCREEN 5: RANCH · RGF STAFF & HERD INCOME SCHEDULE
              --------------------------------------------------------------- */}
           {screen === 'ranch' && (
             <div className="space-y-3.5 pb-6">
@@ -2229,13 +3264,15 @@ export default function App() {
                   </button>
                   <div>
                     <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                      Royal Goat Ranch &amp; Tiers
+                      Royal Goat Ranch &amp; Schedule
                     </h2>
-                    <p className="text-[11px] text-[#5c7264]">RGF Herd Investment Mode</p>
+                    <p className="text-[11px] text-[#5c7264]">
+                      RGF Official Level Income Table &amp; Herd Stock
+                    </p>
                   </div>
                 </div>
                 <img
-                  src={LOGOS.darkGreenGold}
+                  src={LOGOS.cleanSealAlt}
                   alt="RGF"
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 rounded-full border border-[#dce6de] object-cover"
@@ -2243,343 +3280,891 @@ export default function App() {
               </div>
 
               <div className="px-4 space-y-3.5">
-                {/* 2D Segmented Toggle: Dairy Goat Plans | Breeding Goat Plans */}
-                <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-2 gap-1.5">
-                    <button
-                      onClick={() => {
-                        setIncomeTab('dairy');
-                        const first = tiers.find((t) => t.enabled && t.category === 'dairy');
-                        if (first) setSelectedTierId(first.id);
-                      }}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
-                        incomeTab === 'dairy'
-                          ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
-                          : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
-                      }`}
-                    >
-                      Dairy Goat (দুধের ছাগল)
-                    </button>
-                    <button
-                      onClick={() => {
-                        setIncomeTab('breeding');
-                        const first = tiers.find((t) => t.enabled && t.category === 'breeding');
-                        if (first) setSelectedTierId(first.id);
-                      }}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
-                        incomeTab === 'breeding'
-                          ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
-                          : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
-                      }`}
-                    >
-                      Breeding Flock (খামার)
-                    </button>
-                  </div>
-
-                  {/* Active Summary Card */}
-                  <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-1">
-                    <p className="text-[12px] text-[#4b6355]">
-                      Active: <strong className="text-[#132a1c]">{activePlanName}</strong>
-                    </p>
-                    <p className="text-[12px] text-[#4b6355]">
-                      Active Stock: <strong className="text-[#132a1c]">{activeStockText}</strong>
-                    </p>
-                    <div className="flex items-center justify-between pt-0.5">
-                      <p className="text-[12px] text-[#4b6355] tabular-nums">
-                        Daily Return: <strong className="text-[#15803d]">RM {dailyReturnAmount.toFixed(2)}</strong>
-                      </p>
-                      <p className="text-[11px] text-[#4b6355]">
-                        Projected Yield: <strong className="text-[#132a1c]">{siteConfig.projectedYieldLabel}</strong>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Tiers List with RGF Goat Logo Badges */}
-                  <div className="space-y-3">
-                    {visibleTiers.map((tier) => {
-                      const isSelected = selectedTier?.id === tier.id;
-                    return (
-                      <div
-                        key={tier.id}
-                        onClick={() => setSelectedTierId(tier.id)}
-                        className={`relative rounded-2xl p-3.5 border border-b-[3px] transition cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#ecf7ee] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-xs'
-                            : 'bg-white border-[#cde0d1] hover:border-[#9dc4a8]'
-                        }`}
-                      >
-                        {tier.featured && (
-                          <span className="absolute -top-2.5 right-3 bg-[#ea580c] text-white text-[9.5px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
-                            Featured
-                          </span>
-                        )}
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-16 h-16 rounded-2xl overflow-hidden border-2 shrink-0 shadow-2xs bg-[#f7f9f5] ${
-                              isSelected ? 'border-[#16a34a]' : 'border-[#cde0d1]'
-                            }`}
-                          >
-                            <img
-                              src={tier.logoSrc}
-                              alt={tier.name}
-                              referrerPolicy="no-referrer"
-                              className={`w-full h-full object-cover ${
-                                isSelected || tier.featured ? 'animate-herd-breath' : ''
-                              }`}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <h3 className="text-[13px] font-extrabold text-[#132a1c] leading-tight">
-                              {tier.name}
-                            </h3>
-                            <p className="text-[10.5px] text-[#5c7264] mt-0.5">{tier.subtitle}</p>
-
-                            <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-[#e1ebe3] text-[11px] tabular-nums">
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Daily Return</span>
-                                <strong className="text-[#132a1c]">{tier.dailyRate.toFixed(2)}%</strong>
-                              </div>
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Min Invest</span>
-                                <strong className="text-[#132a1c]">RM {tier.minAmount.toLocaleString()}</strong>
-                              </div>
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Duration</span>
-                                <strong className="text-[#132a1c]">{tier.durationDays} Days</strong>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[10px] font-bold tabular-nums">
-                              <span className="bg-[#edf6ef] text-[#14532d] px-2 py-0.5 rounded-md border border-[#cde0d1]">
-                                {tier.maxRounds} Daily Tasks
-                              </span>
-                              <span className="bg-[#fefce8] text-[#854d0e] px-2 py-0.5 rounded-md border border-[#fde047]">
-                                RM {tier.taskReward.toFixed(2)} / Task
-                              </span>
-                              {tier.bonus && (
-                                <span className="text-[#15803d]">{tier.bonus}</span>
-                              )}
-                            </div>
-                          </div>
-                          <ChevronRight className="w-4 h-4 text-[#7c9485] shrink-0" />
-                        </div>
+                {/* RGF Goat Logo + Official Income Schedule Card (Moved to Ranch Page) */}
+                <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs">
+                  <div className="bg-[#0e4223] px-3.5 py-3 text-white flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={LOGOS.darkGreenGold}
+                        alt="RGF Royal Goat Farm Logo"
+                        className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <h3 className="text-[13.5px] font-extrabold leading-tight truncate">
+                          RGF Staff &amp; Herd Income Schedule
+                        </h3>
+                        <p className="text-[10px] text-emerald-100/90 truncate">
+                          Tap any level to inspect details or buy with wallet balance
+                        </p>
                       </div>
-                    );
-                  })}
-                </div>
-
-                {/* Bottom 2D CTA */}
-                <button
-                  onClick={() => setActiveModal('confirmInvest')}
-                  className="relative overflow-hidden w-full bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-[13px] py-3.5 rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
-                >
-                  <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
-                  <span className="relative">Invest in Royal Goats Now</span>
-                  <ArrowRight className="w-4 h-4 relative" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ---------------------------------------------------------------
-              SCREEN 6: WALLET & FINANCES OVERVIEW (MY)
-             --------------------------------------------------------------- */}
-          {screen === 'profile' && (
-            <div className="space-y-3.5 pb-6">
-              {/* Sub-header */}
-              <div className="px-4 py-3 bg-white border-b border-[#e4ece6] flex items-center justify-between sticky top-0 z-10">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => navigateTo('home')}
-                    aria-label="Back to Home"
-                    className="w-9 h-9 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#132a1c] transition"
-                  >
-                    <ArrowLeft className="w-5 h-5" />
-                  </button>
-                  <div>
-                    <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                      Wallet &amp; Finances
-                    </h2>
-                    <p className="text-[11px] text-[#5c7264]">RGF Deposit / Withdraw</p>
-                  </div>
-                </div>
-                <span className="text-[11px] font-bold text-[#14532d] bg-[#edf4ee] px-2.5 py-1 rounded-lg">
-                  ID: RGF-5647
-                </span>
-              </div>
-
-              <div className="px-4 space-y-3.5">
-                {/* 2D Royal Goat Farm Balance Vault Card */}
-                <div className="relative rounded-2xl bg-gradient-to-br from-[#0e4223] via-[#14532d] to-[#082814] border border-[#1f6b3d] border-b-[4px] border-b-[#052e16] text-white p-4 shadow-md overflow-hidden">
-                  {/* Subtle 2D Pasture Silhouette Backdrop */}
-                  <svg
-                    viewBox="0 0 360 110"
-                    preserveAspectRatio="none"
-                    className="absolute bottom-0 left-0 right-0 w-full h-16 opacity-20 pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    <path d="M0 70 Q90 35 180 65 T360 50 L360 110 L0 110 Z" fill="#4ade80" />
-                    <path d="M0 86 Q140 60 280 82 T360 72 L360 110 L0 110 Z" fill="#22c55e" />
-                  </svg>
-
-                  <div className="absolute right-3.5 top-3.5 w-14 h-14 rounded-full overflow-hidden border-2 border-amber-300 shadow-md ring-4 ring-white/10">
+                    </div>
                     <img
-                      src={LOGOS.darkGreenGold}
-                      alt="RGF Royal Goat Farm"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      src={LOGOS.goatFarmWide}
+                      alt="RGF Goat Herd"
+                      className="w-11 h-11 rounded-xl object-cover border border-white/30 shrink-0"
                     />
                   </div>
 
-                  <p className="text-[11.5px] text-emerald-100/90 font-semibold relative z-10">
-                    Royal Goat Farm Balance
-                  </p>
-                  <p className="text-[30px] font-extrabold tracking-tight tabular-nums mt-0.5 relative z-10">
-                    RM {walletBalance.toFixed(2)}
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-2.5 mt-3.5 relative z-10">
-                    <button
-                      onClick={() => openDepositFlow()}
-                      className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-[#22c55e] border-[#15803d] text-white shadow-sm hover:bg-[#16a34a]"
-                    >
-                      Deposit
-                    </button>
-                    <button
-                      onClick={openWithdrawFlow}
-                      className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-white/15 border-white/25 text-white hover:bg-white/25"
-                    >
-                      Withdraw
-                    </button>
+                  {/* Dynamic Official RGF Table matching uploaded schedule (Intern, R1..R9) */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-center border-collapse text-[10.5px] tabular-nums">
+                      <thead>
+                        <tr className="bg-[#14532d] text-white font-extrabold border-b border-[#16a34a]">
+                          <th className="py-2 px-1.5">Level</th>
+                          <th className="py-2 px-1.5">Price</th>
+                          <th className="py-2 px-1">Tasks</th>
+                          <th className="py-2 px-1">Unit</th>
+                          <th className="py-2 px-1.5">Daily</th>
+                          <th className="py-2 px-1.5">30 Days</th>
+                          <th className="py-2 px-1.5">365-Day</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tiers
+                          .filter((t) => t.enabled && t.category === 'dairy')
+                          .map((tier) => {
+                            const daily = Number((tier.maxRounds * tier.taskReward).toFixed(2));
+                            const monthly = daily * 30;
+                            const yearly = daily * 365;
+                            const isIntern = tier.minAmount === 0;
+                            const isActive = activePlanId === tier.id;
+                            return (
+                              <tr
+                                key={tier.id}
+                                onClick={() => handlePlanCardClick(tier)}
+                                className={`border-b border-[#d1fae5] cursor-pointer transition hover:bg-[#ecfdf5] ${
+                                  isActive ? 'bg-[#dcfce7] font-extrabold' : 'bg-white'
+                                }`}
+                              >
+                                <td className="py-2 px-1.5 font-extrabold text-[#14532d]">
+                                  {tier.levelCode || tier.id.toUpperCase()}
+                                  {isActive && ' ✓'}
+                                </td>
+                                <td className="py-2 px-1.5 font-bold text-[#132a1c]">
+                                  {isIntern ? '-' : tier.minAmount.toLocaleString()}
+                                </td>
+                                <td className="py-2 px-1">{tier.maxRounds}</td>
+                                <td className="py-2 px-1">{tier.taskReward}</td>
+                                <td className="py-2 px-1.5 font-extrabold text-[#15803d]">{daily}</td>
+                                <td className="py-2 px-1.5">{isIntern ? '-' : monthly.toLocaleString()}</td>
+                                <td className="py-2 px-1.5 font-semibold">{isIntern ? '-' : yearly.toLocaleString()}</td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
-                {/* 2D Tactile 2x2 Earnings Breakdown Grid */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
-                    <WalletStat2DIcon kind="earnings" />
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[#5c7264] font-bold block truncate">
-                        Total Earnings
-                      </span>
-                      <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
-                        RM {totalEarnings.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </strong>
-                    </div>
+                {/* Active Ranch Herd Summary + Quick Jump to Income Plan Tasks */}
+                <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[12px] text-[#4b6355]">
+                      Active Plan: <strong className="text-[#132a1c]">{activePlanName}</strong>
+                    </p>
+                    <span className="text-[11px] font-extrabold text-[#15803d] tabular-nums">
+                      Balance: RM {walletBalance.toFixed(2)}
+                    </span>
                   </div>
-                  <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
-                    <WalletStat2DIcon kind="today" />
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[#5c7264] font-bold block truncate">
-                        Today&apos;s Task Income
-                      </span>
-                      <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
-                        RM {todayTaskIncome.toFixed(2)}
-                      </strong>
-                    </div>
+                  <p className="text-[12px] text-[#4b6355]">
+                    Active Stock: <strong className="text-[#132a1c]">{activeStockText}</strong>
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('income')}
+                      className="py-2.5 px-3 rounded-xl bg-[#16a34a] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      <span>Open Plan Tasks</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('tasks')}
+                      className="py-2.5 px-3 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      <span>Daily Goat Tasks</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
-                    <WalletStat2DIcon kind="assets" />
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[#5c7264] font-bold block truncate">
-                        Total Goat Assets
-                      </span>
-                      <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
-                        RM {livestockValue.toFixed(2)}
-                      </strong>
-                    </div>
-                  </div>
-                  <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
-                    <WalletStat2DIcon kind="plan" />
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[#5c7264] font-bold block truncate">
-                        Active Plan Status
-                      </span>
-                      <strong className="text-[12px] font-extrabold text-[#14532d] block mt-0.5 truncate">
-                        {activePlan ? activePlan.name : hasDeposited ? 'Ready to Pick Plan' : 'Deposit Required'}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Recent Wallet Activity */}
-                <div className="pt-1 space-y-2">
-                  <h4 className="text-[12px] font-extrabold text-[#132a1c]">Recent Activity</h4>
-                  {transactions.length === 0 ? (
-                    <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl px-3.5 py-3 text-[11px] text-[#5c7264]">
-                      No wallet activity yet. Minimum deposit: RM {siteConfig.minDeposit.toFixed(2)}.
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {transactions.slice(0, 8).map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="bg-white border border-[#cde0d1] border-b-[2px] rounded-xl px-3 py-2 flex items-center justify-between text-[11px]"
-                        >
-                          <div className="min-w-0 pr-2">
-                            <span className="font-bold text-[#132a1c] block truncate">
-                              {tx.type} · {tx.method}
-                            </span>
-                            <span className="text-[10px] text-[#64796c] block truncate">
-                              {tx.date}
-                              {tx.status ? ` · ${tx.status}` : ''}
-                              {tx.reference ? ` · ${tx.reference}` : ''}
-                            </span>
-                          </div>
-                          <span
-                            className={`font-extrabold tabular-nums shrink-0 ${
-                              tx.status === 'Pending'
-                                ? 'text-[#b45309]'
-                                : tx.status === 'Rejected'
-                                ? 'text-[#b91c1c]'
-                                : tx.type === 'Withdraw' || tx.type === 'Investment' || tx.type === 'Admin Debit'
-                                ? 'text-[#b45309]'
-                                : 'text-[#15803d]'
-                            }`}
-                          >
-                            {tx.type === 'Withdraw' || tx.type === 'Investment' || tx.type === 'Admin Debit'
-                              ? '-'
-                              : '+'}
-                            RM {tx.amount.toFixed(2)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
           )}
 
           {/* ---------------------------------------------------------------
-              SCREEN 6B: DEDICATED DEPOSIT & WITHDRAW PAGE WITH TOP SWITCHER
+              SCREEN 6: MY ACCOUNT · USER PROFILE, SETTINGS & PAYMENT BINDING
              --------------------------------------------------------------- */}
-          {(screen === 'deposit' || screen === 'withdraw') && (() => {
-            const isWithdrawPage = screen === 'withdraw';
-            const presets = isWithdrawPage ? ['50', '100', '500', '1000'] : ['100', '500', '1000', '2500'];
+          {screen === 'profile' && (() => {
+            const boundGatewayIds = new Set(userProfile.boundAccounts.map((b) => b.gatewayId));
+            const unboundGateways = enabledGateways.filter((g) => !boundGatewayIds.has(g.id));
+            const selectedBindGateway =
+              enabledGateways.find((g) => g.id === bindGatewayId) || unboundGateways[0] || null;
+            const isSelectedBindGatewayLocked = selectedBindGateway
+              ? boundGatewayIds.has(selectedBindGateway.id)
+              : true;
+
             return (
-              <div className="space-y-3.5 pb-10">
-                {/* Sticky Header */}
+              <div className="space-y-3.5 pb-8">
+                {/* Sub-header */}
                 <div className="px-4 py-3 bg-white border-b border-[#e4ece6] flex items-center justify-between sticky top-0 z-10">
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => navigateTo('profile')}
-                      aria-label="Back to Wallet"
+                      onClick={() => navigateTo('home')}
+                      aria-label="Back to Home"
                       className="w-9 h-9 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#132a1c] transition"
                     >
                       <ArrowLeft className="w-5 h-5" />
                     </button>
                     <div>
                       <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                        {isWithdrawPage ? 'Withdraw Funds' : 'Deposit Funds'}
+                        My Account &amp; Profile
                       </h2>
                       <p className="text-[11px] text-[#5c7264]">
-                        {isWithdrawPage ? 'Fast Payout to Bank / eWallet' : 'Malaysia Instant QR Deposit'}
+                        Wallet, Payment Binding &amp; Security Settings
                       </p>
                     </div>
                   </div>
-                  <span className="text-[11px] font-bold text-[#14532d] bg-[#edf4ee] px-2.5 py-1 rounded-lg">
-                    ID: RGF-5647
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProfileTab('settings')}
+                      aria-label="Profile Settings"
+                      className="w-9 h-9 rounded-xl bg-[#edf6ef] border border-[#cde0d1] flex items-center justify-center text-[#14532d]"
+                    >
+                      <Settings className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleUserLogout}
+                      aria-label="Sign Out"
+                      className="px-2.5 h-9 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fecaca] text-[#b91c1c] text-[11px] font-extrabold inline-flex items-center gap-1 transition"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="px-4 space-y-3.5">
+                  {/* Member Profile Summary Card */}
+                  <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#16a34a] shrink-0 shadow-2xs">
+                          <img
+                            src={userProfile.avatarLogo || LOGOS.darkGreenGold}
+                            alt="Member Crest"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <h3 className="text-[14px] font-extrabold text-[#132a1c] truncate">
+                              {userProfile.fullName}
+                            </h3>
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[9.5px] font-extrabold shrink-0">
+                              {userProfile.memberId}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#5c7264] truncate flex items-center gap-1 mt-0.5">
+                            <Mail className="w-3 h-3 text-[#16a34a] shrink-0" />
+                            <span>{userProfile.email || 'Email not set — tap Profile Settings'}</span>
+                          </p>
+                          <p className="text-[10.5px] text-[#64796c] truncate">
+                            Phone: {userProfile.phone || '+60'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#edf3ee] text-[10px] font-bold">
+                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
+                        <span className="text-[#64796c] block">Bound Gateways</span>
+                        <strong className="text-[#14532d]">
+                          {userProfile.boundAccounts.length} / {enabledGateways.length}
+                        </strong>
+                      </div>
+                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
+                        <span className="text-[#64796c] block">Fund Password</span>
+                        <strong className={userProfile.fundPassword ? 'text-[#15803d]' : 'text-[#b45309]'}>
+                          {userProfile.fundPassword ? 'Set ✓' : 'Not Set'}
+                        </strong>
+                      </div>
+                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
+                        <span className="text-[#64796c] block">Email Status</span>
+                        <strong className={userProfile.email ? 'text-[#15803d]' : 'text-[#b45309]'}>
+                          {userProfile.email ? 'Saved ✓' : 'Unset'}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Clean 3-Tab Profile Switcher */}
+                  <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-3 gap-1">
+                    {[
+                      { id: 'wallet' as const, label: 'My Wallet' },
+                      { id: 'binding' as const, label: 'Payment Bind' },
+                      { id: 'settings' as const, label: 'Profile Settings' }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setProfileTab(tab.id)}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-extrabold transition-all border-b-[2px] ${
+                          profileTab === tab.id
+                            ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
+                            : 'bg-white/75 border-transparent text-[#3f5949] hover:text-[#132a1c]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* TAB 1: MY WALLET & ACCOUNT OVERVIEW */}
+                  {profileTab === 'wallet' && (
+                    <div className="space-y-3.5">
+                      {/* 2D Royal Goat Farm Balance Vault Card */}
+                      <div className="relative rounded-2xl bg-gradient-to-br from-[#0e4223] via-[#14532d] to-[#082814] border border-[#1f6b3d] border-b-[4px] border-b-[#052e16] text-white p-4 shadow-md overflow-hidden">
+                        <svg
+                          viewBox="0 0 360 110"
+                          preserveAspectRatio="none"
+                          className="absolute bottom-0 left-0 right-0 w-full h-16 opacity-20 pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          <path d="M0 70 Q90 35 180 65 T360 50 L360 110 L0 110 Z" fill="#4ade80" />
+                          <path d="M0 86 Q140 60 280 82 T360 72 L360 110 L0 110 Z" fill="#22c55e" />
+                        </svg>
+
+                        <div className="absolute right-3.5 top-3.5 w-14 h-14 rounded-full overflow-hidden border-2 border-amber-300 shadow-md ring-4 ring-white/10">
+                          <img
+                            src={LOGOS.darkGreenGold}
+                            alt="RGF Royal Goat Farm"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+
+                        <p className="text-[11.5px] text-emerald-100/90 font-semibold relative z-10">
+                          Royal Goat Farm Balance
+                        </p>
+                        <p className="text-[30px] font-extrabold tracking-tight tabular-nums mt-0.5 relative z-10">
+                          RM {walletBalance.toFixed(2)}
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-2.5 mt-3.5 relative z-10">
+                          <button
+                            onClick={() => openDepositFlow()}
+                            className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-[#22c55e] border-[#15803d] text-white shadow-sm hover:bg-[#16a34a]"
+                          >
+                            Deposit
+                          </button>
+                          <button
+                            onClick={openWithdrawFlow}
+                            className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-white/15 border-white/25 text-white hover:bg-white/25"
+                          >
+                            Withdraw
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 2D Tactile 2x2 Earnings Breakdown Grid */}
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
+                          <WalletStat2DIcon kind="earnings" />
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-[#5c7264] font-bold block truncate">
+                              Total Earnings
+                            </span>
+                            <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
+                              RM {totalEarnings.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+                        </div>
+                        <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
+                          <WalletStat2DIcon kind="today" />
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-[#5c7264] font-bold block truncate">
+                              Today&apos;s Task Income
+                            </span>
+                            <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
+                              RM {todayTaskIncome.toFixed(2)}
+                            </strong>
+                          </div>
+                        </div>
+                        <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
+                          <WalletStat2DIcon kind="assets" />
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-[#5c7264] font-bold block truncate">
+                              Total Goat Assets
+                            </span>
+                            <strong className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
+                              RM {livestockValue.toFixed(2)}
+                            </strong>
+                          </div>
+                        </div>
+                        <div className="bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 flex items-center gap-2.5 shadow-2xs">
+                          <WalletStat2DIcon kind="plan" />
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-[#5c7264] font-bold block truncate">
+                              Active Plan Status
+                            </span>
+                            <strong className="text-[12px] font-extrabold text-[#14532d] block mt-0.5 truncate">
+                              {activePlan ? activePlan.name : hasDeposited ? 'Ready to Pick Plan' : 'Deposit Ready'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Quick Bound Payment & Settings Menu */}
+                      <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 space-y-2.5 shadow-xs">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-[12.5px] font-extrabold text-[#132a1c]">
+                            Account Security &amp; Bound Payment
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => setProfileTab('binding')}
+                            className="text-[10.5px] font-extrabold text-[#15803d] hover:underline"
+                          >
+                            Manage →
+                          </button>
+                        </div>
+
+                        {userProfile.boundAccounts.length === 0 ? (
+                          <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl p-2.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-[#5c7264]">
+                              No payment account bound yet.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setProfileTab('binding')}
+                              className="px-2.5 py-1 rounded-lg bg-[#16a34a] text-white text-[10.5px] font-extrabold shrink-0"
+                            >
+                              Bind Now
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {userProfile.boundAccounts.map((acc) => (
+                              <div
+                                key={acc.id}
+                                className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-extrabold text-[#14532d] block truncate">
+                                    {acc.gatewayName}
+                                  </span>
+                                  <span className="text-[#4b6355] block truncate">
+                                    {acc.accountName} · {acc.accountNumber}
+                                  </span>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md bg-[#14532d] text-white text-[9.5px] font-extrabold shrink-0 inline-flex items-center gap-1">
+                                  <Lock className="w-2.5 h-2.5" /> Bound
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setProfileTab('settings')}
+                            className="py-2 px-3 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-[11px] font-extrabold flex items-center justify-center gap-1.5"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Password &amp; Email</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveModal('help');
+                              handleMarkSupportReadByUser();
+                            }}
+                            className="py-2 px-3 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-[11px] font-extrabold flex items-center justify-center gap-1.5"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>Live Support</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Recent Wallet Activity */}
+                      <div className="pt-1 space-y-2">
+                        <h4 className="text-[12px] font-extrabold text-[#132a1c]">Recent Activity</h4>
+                        {transactions.length === 0 ? (
+                          <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl px-3.5 py-3 text-[11px] text-[#5c7264]">
+                            No wallet activity yet. Minimum deposit: RM {siteConfig.minDeposit.toFixed(2)}.
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {transactions.slice(0, 8).map((tx) => (
+                              <div
+                                key={tx.id}
+                                className="bg-white border border-[#cde0d1] border-b-[2px] rounded-xl px-3 py-2 flex items-center justify-between text-[11px]"
+                              >
+                                <div className="min-w-0 pr-2">
+                                  <span className="font-bold text-[#132a1c] block truncate">
+                                    {tx.type} · {tx.method}
+                                  </span>
+                                  <span className="text-[10px] text-[#64796c] block truncate">
+                                    {tx.date}
+                                    {tx.status ? ` · ${tx.status}` : ''}
+                                    {tx.reference ? ` · ${tx.reference}` : ''}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`font-extrabold tabular-nums shrink-0 ${
+                                    tx.status === 'Pending'
+                                      ? 'text-[#b45309]'
+                                      : tx.status === 'Rejected'
+                                      ? 'text-[#b91c1c]'
+                                      : tx.type === 'Withdraw' || tx.type === 'Investment' || tx.type === 'Admin Debit'
+                                      ? 'text-[#b45309]'
+                                      : 'text-[#15803d]'
+                                  }`}
+                                >
+                                  {tx.type === 'Withdraw' || tx.type === 'Investment' || tx.type === 'Admin Debit'
+                                    ? '-'
+                                    : '+'}
+                                  RM {tx.amount.toFixed(2)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: PAYMENT ACCOUNT BINDING (ONE-TIME LOCK PER GATEWAY) */}
+                  {profileTab === 'binding' && (
+                    <div className="space-y-3.5">
+                      {/* Bound Accounts Display */}
+                      <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs">
+                        <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2.5">
+                          <div className="flex items-center gap-2">
+                            <CreditCard className="w-4 h-4 text-[#16a34a]" />
+                            <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                              Bound Payment Accounts
+                            </h3>
+                          </div>
+                          <span className="text-[10px] font-extrabold bg-[#edf6ef] text-[#14532d] px-2 py-0.5 rounded-full">
+                            One-Time Bind Lock
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-[#5c7264] leading-snug bg-[#f7faf7] border border-[#dce6de] rounded-xl p-2.5">
+                          Each payment gateway can only be bound <strong>once</strong> for withdrawal security. Once a gateway is bound, it is locked and cannot be bound again.
+                        </p>
+
+                        {userProfile.boundAccounts.length === 0 ? (
+                          <div className="text-center py-4 text-xs text-[#64796c] bg-[#f9fcf9] border border-dashed border-[#cde0d1] rounded-xl">
+                            No payment gateways bound yet. Bind your first account below.
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {userProfile.boundAccounts.map((acc) => (
+                              <div
+                                key={acc.id}
+                                className="bg-[#f0fdf4] border border-[#86efac] rounded-xl p-3 flex items-center justify-between gap-2.5"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
+                                    <span className="text-xs font-extrabold text-[#14532d] truncate">
+                                      {acc.gatewayName}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11.5px] font-bold text-[#132a1c] mt-0.5 truncate">
+                                    {acc.accountName}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-[#3f5949] truncate">
+                                    {acc.accountNumber} · Bound {acc.boundAt}
+                                  </p>
+                                </div>
+                                <span className="px-2.5 py-1 rounded-lg bg-[#14532d] text-white text-[10px] font-extrabold shrink-0 inline-flex items-center gap-1">
+                                  <Lock className="w-3 h-3" />
+                                  Locked
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bind New Gateway Form */}
+                      <form
+                        onSubmit={handleBindPaymentAccount}
+                        className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs"
+                      >
+                        <h3 className="text-[13.5px] font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2">
+                          Bind Payment Gateway Account
+                        </h3>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11.5px] font-bold text-[#3f5949] block">
+                            1. Select Payment Gateway
+                          </label>
+                          <div className="space-y-2">
+                            {enabledGateways.map((gw) => {
+                              const isLocked = boundGatewayIds.has(gw.id);
+                              const isChosen = !isLocked && selectedBindGateway?.id === gw.id;
+                              return (
+                                <button
+                                  key={gw.id}
+                                  type="button"
+                                  disabled={isLocked}
+                                  onClick={() => setBindGatewayId(gw.id)}
+                                  className={`w-full rounded-xl px-3 py-2.5 border flex items-center justify-between gap-2 text-left transition ${
+                                    isLocked
+                                      ? 'bg-[#f1f5f9] border-[#cbd5e1] text-[#64748b] cursor-not-allowed opacity-75'
+                                      : isChosen
+                                      ? 'bg-[#ecf7ee] border-[#16a34a] ring-1 ring-[#16a34a]/30 text-[#132a1c]'
+                                      : 'bg-white border-[#cde0d1] hover:border-[#86efac] text-[#132a1c]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <span className="text-xs font-extrabold block truncate">
+                                      {gw.name}
+                                    </span>
+                                    <span className="text-[10px] text-[#64796c] block truncate">
+                                      {isLocked
+                                        ? 'Already bound — cannot bind this gateway again'
+                                        : gw.subtitle}
+                                    </span>
+                                  </div>
+                                  {isLocked ? (
+                                    <span className="px-2 py-0.5 rounded-md bg-[#475569] text-white text-[9.5px] font-extrabold shrink-0 inline-flex items-center gap-1">
+                                      <Lock className="w-2.5 h-2.5" /> Bound
+                                    </span>
+                                  ) : isChosen ? (
+                                    <span className="w-5 h-5 rounded-full bg-[#16a34a] text-white flex items-center justify-center shrink-0">
+                                      <Check className="w-3 h-3 stroke-[3]" />
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {unboundGateways.length === 0 ? (
+                          <div className="bg-[#dcfce7] border border-[#86efac] rounded-xl p-3 text-center text-xs font-bold text-[#14532d]">
+                            All available payment gateways are already bound and locked to your profile.
+                          </div>
+                        ) : (
+                          <>
+                            <div className="space-y-1.5 text-xs">
+                              <label className="font-bold text-[#3f5949] block">
+                                2. Account Holder Full Name
+                              </label>
+                              <input
+                                type="text"
+                                value={bindAccountName}
+                                onChange={(e) => setBindAccountName(e.target.value)}
+                                placeholder="e.g. Ahmad Bin Abdullah"
+                                className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5 text-xs">
+                              <label className="font-bold text-[#3f5949] block">
+                                3. Account / eWallet Number ({selectedBindGateway?.name})
+                              </label>
+                              <input
+                                type="text"
+                                value={bindAccountNumber}
+                                onChange={(e) => setBindAccountNumber(e.target.value)}
+                                placeholder="e.g. 0123456789 or Bank Account No."
+                                className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold font-mono outline-none"
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={isSelectedBindGatewayLocked}
+                              className="w-full py-3 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:bg-[#cbd5e1] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold transition"
+                            >
+                              Bind &amp; Lock Payment Account
+                            </button>
+                          </>
+                        )}
+                      </form>
+                    </div>
+                  )}
+
+                  {/* TAB 3: PROFILE SETTINGS (EMAIL, NAME, LOGIN PASSWORD, FUND PASSWORD) */}
+                  {profileTab === 'settings' && (
+                    <div className="space-y-3.5">
+                      {/* Profile Info & Email Setup */}
+                      <form
+                        onSubmit={handleSaveProfileInfo}
+                        className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs text-xs"
+                      >
+                        <div className="flex items-center gap-2 border-b border-[#e4ece6] pb-2">
+                          <UserCheck className="w-4 h-4 text-[#16a34a]" />
+                          <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                            Personal Info &amp; Email Settings
+                          </h3>
+                        </div>
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">Full Name</label>
+                          <input
+                            type="text"
+                            value={profileNameInput}
+                            onChange={(e) => setProfileNameInput(e.target.value)}
+                            placeholder="Enter your full name"
+                            className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">Email Address</label>
+                          <input
+                            type="email"
+                            value={profileEmailInput}
+                            onChange={(e) => setProfileEmailInput(e.target.value)}
+                            placeholder="name@example.com"
+                            className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">Phone Number</label>
+                          <input
+                            type="text"
+                            value={profilePhoneInput}
+                            onChange={(e) => setProfilePhoneInput(e.target.value)}
+                            placeholder="+60 12-345 6789"
+                            className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] text-white font-extrabold transition"
+                        >
+                          Save Profile &amp; Email
+                        </button>
+                      </form>
+
+                      {/* Change Login Password */}
+                      <form
+                        onSubmit={handleChangeLoginPassword}
+                        className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs text-xs"
+                      >
+                        <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2">
+                          <div className="flex items-center gap-2">
+                            <KeyRound className="w-4 h-4 text-[#16a34a]" />
+                            <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                              Change Login Password
+                            </h3>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowUserLoginPass((prev) => !prev)}
+                            className="text-[10.5px] font-bold text-[#5c7264] inline-flex items-center gap-1"
+                          >
+                            {showUserLoginPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            <span>{showUserLoginPass ? 'Hide' : 'Show'}</span>
+                          </button>
+                        </div>
+
+                        {userProfile.loginPassword === '123456' && (
+                          <p className="text-[10.5px] text-[#5c7264] bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2.5 py-1.5">
+                            Default current password is <strong className="font-mono text-[#14532d]">123456</strong> until changed.
+                          </p>
+                        )}
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">Current Password</label>
+                          <input
+                            type={showUserLoginPass ? 'text' : 'password'}
+                            value={currentLoginPass}
+                            onChange={(e) => setCurrentLoginPass(e.target.value)}
+                            placeholder="Enter current password"
+                            className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="font-bold text-[#3f5949] block mb-1">New Password</label>
+                            <input
+                              type={showUserLoginPass ? 'text' : 'password'}
+                              value={newLoginPass}
+                              onChange={(e) => setNewLoginPass(e.target.value)}
+                              placeholder="Min 6 chars"
+                              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-bold text-[#3f5949] block mb-1">Confirm New</label>
+                            <input
+                              type={showUserLoginPass ? 'text' : 'password'}
+                              value={confirmLoginPass}
+                              onChange={(e) => setConfirmLoginPass(e.target.value)}
+                              placeholder="Repeat password"
+                              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-[#14532d] hover:bg-[#166534] border-b-[3px] border-[#052e16] text-white font-extrabold transition"
+                        >
+                          Update Login Password
+                        </button>
+                      </form>
+
+                      {/* Set / Change Fund Password (Withdrawal PIN) */}
+                      <form
+                        onSubmit={handleChangeFundPassword}
+                        className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs text-xs"
+                      >
+                        <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2">
+                          <div className="flex items-center gap-2">
+                            <Lock className="w-4 h-4 text-[#16a34a]" />
+                            <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                              {userProfile.fundPassword ? 'Change Fund Password' : 'Set Fund Password'}
+                            </h3>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowUserFundPass((prev) => !prev)}
+                            className="text-[10.5px] font-bold text-[#5c7264] inline-flex items-center gap-1"
+                          >
+                            {showUserFundPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            <span>{showUserFundPass ? 'Hide' : 'Show'}</span>
+                          </button>
+                        </div>
+
+                        {userProfile.fundPassword && (
+                          <div>
+                            <label className="font-bold text-[#3f5949] block mb-1">Current Fund Password</label>
+                            <input
+                              type={showUserFundPass ? 'text' : 'password'}
+                              value={currentFundPass}
+                              onChange={(e) => setCurrentFundPass(e.target.value)}
+                              placeholder="Enter current fund password"
+                              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="font-bold text-[#3f5949] block mb-1">New Fund PIN</label>
+                            <input
+                              type={showUserFundPass ? 'text' : 'password'}
+                              value={newFundPass}
+                              onChange={(e) => setNewFundPass(e.target.value)}
+                              placeholder="Min 4 chars"
+                              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-bold text-[#3f5949] block mb-1">Confirm Fund PIN</label>
+                            <input
+                              type={showUserFundPass ? 'text' : 'password'}
+                              value={confirmFundPass}
+                              onChange={(e) => setConfirmFundPass(e.target.value)}
+                              placeholder="Repeat PIN"
+                              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          className="w-full py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] text-white font-extrabold transition"
+                        >
+                          {userProfile.fundPassword ? 'Update Fund Password' : 'Save Fund Password'}
+                        </button>
+                      </form>
+
+                      {/* Support & Account Sign Out Actions */}
+                      <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveModal('help');
+                            handleMarkSupportReadByUser();
+                          }}
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[#14532d] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>Live Support</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleUserLogout}
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fecaca] text-[#b91c1c] text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Switch / Sign Out</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ---------------------------------------------------------------
+              SCREEN 6B: DEDICATED DEPOSIT & WITHDRAW PAGE WITH TOP SWITCHER
+             --------------------------------------------------------------- */}
+          {(screen === 'deposit' || screen === 'withdraw') && (() => {
+            const isWithdrawPage = screen === 'withdraw';
+            const presets = isWithdrawPage
+              ? ['10', '20', '70', '200', '700', '2000', '7000', '15000', '30000']
+              : ['100', '150', '450', '1350', '4480', '13440', '32400', '65000', '130000'];
+
+            const renderGoldCoins = () => (
+              <svg viewBox="0 0 36 28" className="w-8 h-6 mx-auto shrink-0" aria-hidden="true">
+                <ellipse cx="18" cy="22" rx="11" ry="3.6" fill="#d97706" />
+                <ellipse cx="18" cy="20.5" rx="11" ry="3.6" fill="#fbbf24" stroke="#b45309" strokeWidth="1" />
+                <ellipse cx="18" cy="17.5" rx="11" ry="3.6" fill="#d97706" />
+                <ellipse cx="18" cy="16" rx="11" ry="3.6" fill="#fcd34d" stroke="#b45309" strokeWidth="1" />
+                <ellipse cx="18" cy="13" rx="11" ry="3.6" fill="#d97706" />
+                <ellipse cx="18" cy="11.5" rx="11" ry="3.6" fill="#fde68a" stroke="#b45309" strokeWidth="1" />
+                <ellipse cx="18" cy="8.5" rx="11" ry="3.6" fill="#f59e0b" />
+                <ellipse cx="18" cy="7" rx="11" ry="3.6" fill="#fef08a" stroke="#b45309" strokeWidth="1" />
+              </svg>
+            );
+
+            return (
+              <div className="space-y-3.5 pb-10">
+                {/* Sticky Header */}
+                <div className="px-4 py-3 bg-[#22c55e] text-white flex items-center justify-between sticky top-0 z-10 shadow-xs">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => navigateTo('profile')}
+                      aria-label="Back to Wallet"
+                      className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-white transition"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div>
+                      <h2 className="text-[15.5px] font-extrabold leading-tight">
+                        {isWithdrawPage ? 'Withdrawal' : 'Deposit Funds'}
+                      </h2>
+                      <p className="text-[10.5px] text-white/90">
+                        {isWithdrawPage ? 'RGF Royal Goat Farm Payout' : 'CHOW KONG MING · National QR'}
+                      </p>
+                    </div>
+                  </div>
+                  <img
+                    src={LOGOS.darkGreenGold}
+                    alt="RGF Logo"
+                    className="w-9 h-9 rounded-full object-cover border-2 border-amber-300 shadow-xs"
+                  />
                 </div>
 
                 <div className="px-4 space-y-3.5">
@@ -2589,7 +4174,7 @@ export default function App() {
                       onClick={() => {
                         setWalletMode('recharge');
                         if (!amountInput || parseFloat(amountInput) < siteConfig.minDeposit) {
-                          setAmountInput(String(Math.max(siteConfig.minDeposit, 100)));
+                          setAmountInput(String(Math.max(siteConfig.minDeposit, 150)));
                         }
                         navigateTo('deposit');
                       }}
@@ -2604,7 +4189,7 @@ export default function App() {
                     <button
                       onClick={() => {
                         setWalletMode('withdraw');
-                        setAmountInput(String(Math.max(siteConfig.minWithdraw, 50)));
+                        setAmountInput(String(Math.max(siteConfig.minWithdraw, 20)));
                         navigateTo('withdraw');
                       }}
                       className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
@@ -2617,33 +4202,129 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Compact Balance Banner */}
-                  <div className="rounded-2xl bg-gradient-to-r from-[#0e4223] to-[#14532d] border border-[#1f6b3d] border-b-[3px] border-b-[#052e16] px-4 py-3 text-white flex items-center justify-between shadow-sm">
-                    <div>
-                      <span className="text-[10.5px] font-semibold text-emerald-100/90 block">
-                        {isWithdrawPage ? 'Withdrawable Balance' : 'Current Wallet Balance'}
-                      </span>
-                      <strong className="text-[20px] font-extrabold tabular-nums leading-tight">
-                        RM {walletBalance.toFixed(2)}
-                      </strong>
-                    </div>
-                    <div className="text-right text-[10.5px] text-emerald-100">
-                      <span className="block font-semibold">
-                        {isWithdrawPage ? 'Min Withdraw' : 'Min Deposit'}
-                      </span>
-                      <strong className="text-xs font-extrabold text-amber-300 tabular-nums">
-                        RM {(isWithdrawPage ? siteConfig.minWithdraw : siteConfig.minDeposit).toFixed(2)}
-                      </strong>
-                    </div>
-                  </div>
+                  {/* Withdraw Account & Fund Password Section */}
+                  {isWithdrawPage && (
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-1 h-4 rounded-full bg-[#22c55e]" />
+                            <span className="text-[13px] font-extrabold text-[#132a1c]">Account</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileTab('binding');
+                              navigateTo('profile');
+                            }}
+                            className="text-[10.5px] font-extrabold text-[#15803d] hover:underline"
+                          >
+                            {boundForActiveGateway ? 'View Bound Account →' : 'Bind Account in Profile →'}
+                          </button>
+                        </div>
 
-                  {/* 2D Amount Input & Preset Push-Buttons */}
+                        <div className="bg-white border border-[#cde0d1] rounded-2xl p-3 space-y-2.5 shadow-2xs">
+                          <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#3f5949] border-b border-[#edf3ee] pb-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <User className="w-4 h-4 text-[#16a34a] shrink-0" />
+                              <span className="truncate">{activeGateway?.name || "Touch 'n GO"}</span>
+                            </div>
+                            {boundForActiveGateway && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[10px] font-extrabold shrink-0 inline-flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5" /> Bound
+                              </span>
+                            )}
+                          </div>
+
+                          {boundForActiveGateway ? (
+                            <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl px-3 py-2.5 space-y-0.5 text-xs">
+                              <p className="font-extrabold text-[#132a1c]">{boundForActiveGateway.accountName}</p>
+                              <p className="font-mono font-bold text-[#14532d]">{boundForActiveGateway.accountNumber}</p>
+                            </div>
+                          ) : (
+                            <>
+                              <input
+                                type="text"
+                                value={withdrawAccountName}
+                                onChange={(e) => setWithdrawAccountName(e.target.value)}
+                                placeholder="Recipient Full Name (e.g. Ahmad Bin Abdullah)"
+                                className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] text-xs font-bold text-[#132a1c] outline-none bg-[#f9fcf9]"
+                              />
+                              <input
+                                type="text"
+                                value={withdrawAccountNumber}
+                                onChange={(e) => setWithdrawAccountNumber(e.target.value)}
+                                placeholder="Bank / Touch 'n Go / DuitNow Account Number"
+                                className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] text-xs font-bold text-[#132a1c] outline-none bg-[#f9fcf9]"
+                              />
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-1 h-4 rounded-full bg-[#22c55e]" />
+                            <span className="text-[13px] font-extrabold text-[#132a1c]">Fund password</span>
+                          </div>
+                          {!userProfile.fundPassword && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileTab('settings');
+                                navigateTo('profile');
+                              }}
+                              className="text-[10px] font-extrabold text-[#b45309] hover:underline"
+                            >
+                              Set in Profile Settings →
+                            </button>
+                          )}
+                        </div>
+                        <div className="bg-white border border-[#cde0d1] rounded-2xl px-3 py-2.5 flex items-center gap-2.5 shadow-2xs focus-within:border-[#16a34a]">
+                          <Lock className="w-4 h-4 text-[#94a3b8] shrink-0" />
+                          <input
+                            type="password"
+                            value={withdrawFundPassword}
+                            onChange={(e) => setWithdrawFundPassword(e.target.value)}
+                            placeholder="Please enter fund password"
+                            className="w-full text-xs font-bold text-[#132a1c] outline-none bg-transparent"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Amount Header + Balance Card */}
                   <div className="space-y-2.5">
-                    <label className="text-[12.5px] font-extrabold text-[#132a1c] block">
-                      {isWithdrawPage ? 'Withdraw Amount' : 'Deposit Amount'}
-                    </label>
-                    <div className="bg-white border-2 border-[#c7dfd0] border-b-[3px] focus-within:border-[#16a34a] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-2xs transition">
-                      <span className="text-sm font-extrabold text-[#14532d] bg-[#edf6ef] px-2 py-0.5 rounded-lg">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-1 h-4 rounded-full bg-[#22c55e]" />
+                        <label className="text-[13px] font-extrabold text-[#132a1c]">
+                          {isWithdrawPage ? 'Withdraw amount' : 'Deposit Amount'}
+                        </label>
+                      </div>
+                      <span className="text-[10.5px] font-bold text-[#5c7264] tabular-nums">
+                        Min: RM {(isWithdrawPage ? siteConfig.minWithdraw : siteConfig.minDeposit).toFixed(2)}
+                      </span>
+                    </div>
+
+                    <div className="bg-white border border-[#cde0d1] rounded-2xl px-3.5 py-2.5 flex items-center justify-between shadow-2xs">
+                      <span className="text-xs font-extrabold text-[#132a1c]">Balance</span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-[#64796c] font-semibold">RM</span>
+                        <strong className="text-[17px] font-extrabold text-[#22c55e] tabular-nums">
+                          {walletBalance.toFixed(2)}
+                        </strong>
+                        <span className="w-9 h-9 rounded-full bg-[#86efac]/35 border border-[#4ade80] flex items-center justify-center text-[#15803d]">
+                          <Wallet className="w-4 h-4" />
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Editable Large Amount Box */}
+                    <div className="bg-white border-2 border-[#c7dfd0] border-b-[3px] focus-within:border-[#22c55e] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-2xs transition">
+                      <span className="text-sm font-extrabold text-[#14532d] bg-[#edf6ef] px-2.5 py-1 rounded-lg">
                         RM
                       </span>
                       <input
@@ -2651,59 +4332,35 @@ export default function App() {
                         min="1"
                         value={amountInput}
                         onChange={(e) => setAmountInput(e.target.value)}
-                        className="w-full text-base font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums"
+                        className="w-full text-xl font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums text-center pr-8"
                         placeholder="Enter amount"
                       />
                     </div>
-                    <div className="grid grid-cols-4 gap-2">
-                      {presets.map((preset) => (
-                        <button
-                          key={preset}
-                          onClick={() => setAmountInput(preset)}
-                          className={`py-2.5 rounded-xl text-[11px] font-extrabold border border-b-[3px] active:border-b active:translate-y-[2px] transition-all tabular-nums ${
-                            amountInput === preset
-                              ? 'bg-[#dcfce7] border-[#16a34a] text-[#14532d]'
-                              : 'bg-white border-[#cde0d1] text-[#3f5949] hover:border-[#86efac]'
-                          }`}
-                        >
-                          RM {Number(preset).toLocaleString()}
-                        </button>
-                      ))}
+
+                    {/* 3-Column Coin-Icon Preset Amount Grid matching uploaded UI */}
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {presets.map((preset) => {
+                        const isSelectedPreset = amountInput === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setAmountInput(preset)}
+                            className={`rounded-2xl py-2.5 px-2 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 tabular-nums ${
+                              isSelectedPreset
+                                ? 'bg-[#f0fdf4] border-[#22c55e] text-[#14532d] shadow-xs'
+                                : 'bg-white border-[#e4ece6] text-[#132a1c] hover:border-[#86efac]'
+                            }`}
+                          >
+                            {renderGoldCoins()}
+                            <span className="text-[12.5px] font-extrabold">
+                              {Number(preset).toLocaleString()}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  {/* Withdraw Recipient Details */}
-                  {isWithdrawPage && (
-                    <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
-                      <h3 className="text-[12.5px] font-extrabold text-[#132a1c]">
-                        Recipient Account Details
-                      </h3>
-                      <div>
-                        <label className="text-[11px] font-bold text-[#4b6355] block mb-1">
-                          Account Holder Name
-                        </label>
-                        <input
-                          type="text"
-                          value={withdrawAccountName}
-                          onChange={(e) => setWithdrawAccountName(e.target.value)}
-                          placeholder="e.g. Ahmad Bin Abdullah"
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] text-xs font-bold text-[#132a1c] outline-none bg-[#f9fcf9]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] font-bold text-[#4b6355] block mb-1">
-                          Bank Account / Touch &apos;n Go / DuitNow ID
-                        </label>
-                        <input
-                          type="text"
-                          value={withdrawAccountNumber}
-                          onChange={(e) => setWithdrawAccountNumber(e.target.value)}
-                          placeholder="e.g. Maybank 162019482910 or +60123456789"
-                          className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] text-xs font-bold text-[#132a1c] outline-none bg-[#f9fcf9]"
-                        />
-                      </div>
-                    </div>
-                  )}
 
                   {/* 2D Malaysia Payment Gateways */}
                   <div className="space-y-2">
@@ -2713,6 +4370,7 @@ export default function App() {
                     <div className="space-y-2">
                       {enabledGateways.map((gw) => {
                         const active = activeGateway?.id === gw.id;
+                        const boundMatch = userProfile.boundAccounts.find((b) => b.gatewayId === gw.id);
                         const iconKind =
                           gw.provider === 'maybank'
                             ? 'card'
@@ -2754,31 +4412,120 @@ export default function App() {
                                   {gw.name}
                                 </span>
                                 <span className="text-[10px] text-[#5c7264] block truncate">
-                                  {gw.subtitle}
+                                  {isWithdrawPage
+                                    ? boundMatch
+                                      ? `Bound: ${boundMatch.accountName} · ${boundMatch.accountNumber}`
+                                      : 'Not bound yet — enter above or bind in Profile'
+                                    : `${gw.accountName} · ${gw.accountNumber}`}
                                 </span>
                               </div>
                             </div>
-                            {active && (
-                              <span className="w-6 h-6 rounded-full bg-[#16a34a] border-b-2 border-[#14532d] text-white flex items-center justify-center shadow-2xs shrink-0">
-                                <Check className="w-3.5 h-3.5 stroke-[3]" />
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isWithdrawPage && boundMatch && (
+                                <span className="px-2 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[9.5px] font-extrabold">
+                                  Bound
+                                </span>
+                              )}
+                              {active && (
+                                <span className="w-6 h-6 rounded-full bg-[#16a34a] border-b-2 border-[#14532d] text-white flex items-center justify-center shadow-2xs shrink-0">
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                </span>
+                              )}
+                            </div>
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  {/* 2D Confirm CTA Button */}
+                  {/* Submit / Deposit QR CTA */}
                   <button
                     onClick={() => handleWalletSubmit(isWithdrawPage ? 'withdraw' : 'recharge')}
-                    className="relative overflow-hidden w-full bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-[13.5px] py-3.5 rounded-2xl shadow-sm transition-all"
+                    className="relative overflow-hidden w-full bg-[#22c55e] hover:bg-[#16a34a] border-b-[4px] border-[#15803d] active:border-b active:translate-y-[2px] text-white font-extrabold text-[14px] py-3.5 rounded-2xl shadow-sm transition-all"
                   >
                     <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
                     <span className="relative">
-                      {isWithdrawPage ? 'Confirm Withdraw' : 'Proceed to Deposit QR'}
+                      {isWithdrawPage ? 'Submit' : 'Proceed to Deposit QR'}
                     </span>
                   </button>
+
+                  {/* RGF Withdrawal Instructions Section (Logo + Official Graphic + Exact 5-Point Text) */}
+                  {isWithdrawPage && (
+                    <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs">
+                      <div className="bg-gradient-to-r from-[#0c356a] via-[#134e9b] to-[#0c356a] px-3.5 py-2.5 text-white flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={LOGOS.darkGreenGold}
+                            alt="RGF Logo"
+                            className="w-8 h-8 rounded-full border border-amber-300 object-cover shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[12px] font-extrabold leading-tight truncate">
+                              RGF – ROYAL GOAT FARM
+                            </p>
+                            <p className="text-[10px] text-amber-300 font-bold truncate">
+                              WITHDRAWAL INSTRUCTIONS
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowWithdrawGuideBanner((prev) => !prev)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-400 text-[#0c356a] text-[10px] font-extrabold shrink-0"
+                        >
+                          {showWithdrawGuideBanner ? 'Hide Poster' : 'View Poster'}
+                        </button>
+                      </div>
+
+                      {showWithdrawGuideBanner && (
+                        <div className="p-2.5 bg-[#f0f7ff] border-b border-[#dbeafe]">
+                          <img
+                            src={LOGOS.withdrawalGuideImg}
+                            alt="RGF Withdrawal Instructions"
+                            className="w-full h-auto rounded-xl border border-[#bfdbfe]"
+                          />
+                        </div>
+                      )}
+
+                      <div className="p-3.5 space-y-2 text-[11.5px] text-[#1e293b]">
+                        <p className="font-extrabold text-center text-[#0c356a] bg-[#fef08a] py-1 rounded-lg">
+                          Withdrawal Information
+                        </p>
+                        {siteConfig.withdrawalInstructions &&
+                        siteConfig.withdrawalInstructions.trim() !== DEFAULT_WITHDRAWAL_INSTRUCTIONS.trim() ? (
+                          <div className="whitespace-pre-line leading-relaxed text-[#1e293b]">
+                            {siteConfig.withdrawalInstructions}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 leading-snug">
+                            <p>
+                              <strong className="text-[#0c356a]">1. Withdrawal Hours:</strong> 10:00 AM to 5:00 PM
+                            </p>
+                            <p>
+                              <strong className="text-[#0c356a]">2. Availability:</strong> Interns: Monday to Sunday · R-Level Staff: Monday to Friday
+                            </p>
+                            <p>
+                              <strong className="text-[#0c356a]">3. Withdrawal Limits:</strong> One withdrawal allowed per day. Minimum withdrawal amount is 10 MYR.
+                            </p>
+                            <p>
+                              <strong className="text-[#0c356a]">4. Processing Time:</strong> 10 minutes to 72 hours.
+                            </p>
+                            <p>
+                              <strong className="text-[#0c356a]">5. For Any Inquiries:</strong> Please contact RGF online customer service or your recruitment manager.
+                            </p>
+                          </div>
+                        )}
+                        <div className="pt-2 border-t border-[#e4ece6] text-center">
+                          <p className="text-[11px] font-extrabold text-[#14532d]">
+                            RGF – Your Trusted Partner
+                          </p>
+                          <p className="text-[10.5px] font-bold text-[#0c356a]">
+                            Grow Together, Prosper Together.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -2791,10 +4538,13 @@ export default function App() {
             <PaymentProcessPage
               orderId={pendingPaymentOrder.orderId}
               amount={pendingPaymentOrder.amount}
+              walletBalance={walletBalance}
+              memberId={userProfile.memberId}
               gateways={gateways}
               initialGatewayId={pendingPaymentOrder.gatewayId}
               countdownSeconds={siteConfig.paymentCountdownSeconds}
               paymentNoticeText={siteConfig.paymentNoticeText}
+              requireDepositApproval={siteConfig.requireDepositApproval}
               onBack={() => {
                 setPendingPaymentOrder(null);
                 navigateTo('deposit');
@@ -3253,9 +5003,9 @@ export default function App() {
                 </span>
               </div>
 
-              {/* Live Messages Feed */}
+              {/* Live Messages Feed (Filtered for current user) */}
               <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-[#f7f9f5] min-h-[260px]">
-                {supportMessages.map((msg) => {
+                {activeUserChatMessages.map((msg) => {
                   const isUserMsg = msg.sender === 'user';
                   return (
                     <div
@@ -3383,81 +5133,134 @@ export default function App() {
           </div>
         )}
 
-        {/* Confirm Investment Modal */}
-        {activeModal === 'confirmInvest' && selectedTier && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[360px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <h3 className="text-sm font-extrabold text-[#132a1c]">Confirm Goat Farm Investment</h3>
-                <button
-                  onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex justify-center">
-                <img
-                  src={selectedTier.logoSrc}
-                  alt={selectedTier.name}
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-2xl object-cover border border-[#dce6de]"
-                />
-              </div>
-              <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-2xl p-3.5 space-y-2 text-xs tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-[#5c7264]">Plan</span>
-                  <strong className="text-[#132a1c]">{selectedTier.name}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5c7264]">Investment Amount</span>
-                  <strong className="text-[#14532d]">RM {selectedTier.minAmount.toLocaleString()}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5c7264]">Daily Return</span>
-                  <strong className="text-[#15803d]">
-                    {selectedTier.dailyRate}% (RM {((selectedTier.minAmount * selectedTier.dailyRate) / 100).toFixed(2)}/day)
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5c7264]">Term Duration</span>
-                  <strong className="text-[#132a1c]">{selectedTier.durationDays} Days</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5c7264]">Wallet Balance</span>
-                  <strong className={walletBalance >= selectedTier.minAmount ? 'text-[#15803d]' : 'text-[#b91c1c]'}>
-                    RM {walletBalance.toFixed(2)}
-                  </strong>
-                </div>
-              </div>
-
-              {walletBalance < selectedTier.minAmount ? (
-                <div className="space-y-2.5">
-                  <div className="bg-[#fef2f2] border border-[#fecaca] rounded-xl p-3 flex items-start gap-2 text-xs text-[#991b1b]">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <p>
-                      Wallet balance is short by{' '}
-                      <strong>RM {(selectedTier.minAmount - walletBalance).toFixed(2)}</strong>. Deposit first to activate this plan.
-                    </p>
+        {/* Plan Details & Smart Auto-Buy Modal */}
+        {(activeModal === 'confirmInvest' || activeModal === 'planDetails') && selectedTier && (() => {
+          const dailyIncome = Number((selectedTier.maxRounds * selectedTier.taskReward).toFixed(2));
+          const isIntern = selectedTier.minAmount === 0;
+          const hasEnoughBalance = walletBalance >= selectedTier.minAmount;
+          const isActivePlan = activePlanId === selectedTier.id;
+          return (
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div className="bg-white w-full sm:max-w-[380px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {selectedTier.levelCode && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#14532d] text-white text-[11px] font-extrabold shrink-0">
+                        {selectedTier.levelCode}
+                      </span>
+                    )}
+                    <h3 className="text-sm font-extrabold text-[#132a1c] truncate">
+                      Plan Details
+                    </h3>
                   </div>
                   <button
-                    onClick={() => openDepositFlow(selectedTier.minAmount)}
-                    className="w-full bg-[#b45309] hover:bg-[#92400e] text-white font-bold text-xs py-3 rounded-xl shadow-sm transition"
+                    onClick={() => setActiveModal(null)}
+                    className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
                   >
-                    Deposit Funds Now (RM {selectedTier.minAmount.toLocaleString()})
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              ) : (
-                <button
-                  onClick={handleConfirmInvestment}
-                  className="w-full bg-[#16a34a] hover:bg-[#15803d] text-white font-bold text-xs py-3 rounded-xl shadow-sm transition"
-                >
-                  Confirm &amp; Activate Goat Unit
-                </button>
-              )}
+
+                <div className="flex items-center gap-3 bg-[#f7f9f5] border border-[#dce6de] rounded-2xl p-3">
+                  <img
+                    src={selectedTier.logoSrc}
+                    alt={selectedTier.name}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-2xl object-cover border border-[#cde0d1] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-extrabold text-[#132a1c] leading-tight">
+                      {selectedTier.name}
+                    </p>
+                    <p className="text-[11px] text-[#5c7264] mt-0.5">{selectedTier.stockLabel}</p>
+                  </div>
+                </div>
+
+                <div className="bg-[#f4faf5] border border-[#cde0d1] rounded-2xl p-3.5 space-y-2 text-xs tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">Plan Price</span>
+                    <strong className="text-[#14532d]">
+                      {isIntern ? 'Free (Intern)' : `RM ${selectedTier.minAmount.toLocaleString()}`}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">Daily Order Quantity</span>
+                    <strong className="text-[#132a1c]">{selectedTier.maxRounds} Tasks / Day</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">Unit Price (Per Task)</span>
+                    <strong className="text-[#132a1c]">RM {selectedTier.taskReward.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">Daily Income</span>
+                    <strong className="text-[#15803d]">RM {dailyIncome.toLocaleString()} / day</strong>
+                  </div>
+                  {!isIntern && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-[#5c7264]">30-Day Income</span>
+                        <strong className="text-[#132a1c]">RM {(dailyIncome * 30).toLocaleString()}</strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#5c7264]">365-Day Income</span>
+                        <strong className="text-[#15803d]">RM {(dailyIncome * 365).toLocaleString()}</strong>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex justify-between pt-1.5 border-t border-[#dce6de]">
+                    <span className="text-[#5c7264]">Your Wallet Balance</span>
+                    <strong className={hasEnoughBalance ? 'text-[#15803d]' : 'text-[#b45309]'}>
+                      RM {walletBalance.toFixed(2)}
+                    </strong>
+                  </div>
+                </div>
+
+                {isActivePlan ? (
+                  <button
+                    onClick={() => {
+                      setActiveModal(null);
+                      navigateTo('tasks');
+                    }}
+                    className="w-full bg-[#14532d] hover:bg-[#166534] text-white font-extrabold text-xs py-3 rounded-xl shadow-sm transition"
+                  >
+                    Active Plan ✓ · Go to Daily Tasks
+                  </button>
+                ) : !hasEnoughBalance ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-center text-[#5c7264] font-semibold">
+                      Add RM {(selectedTier.minAmount - walletBalance).toFixed(2)} to wallet to purchase this plan.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal(null)}
+                        className="w-full bg-[#edf6ef] text-[#14532d] font-bold text-xs py-3 rounded-xl transition"
+                      >
+                        Close Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDepositFlow(selectedTier.minAmount)}
+                        className="w-full bg-[#16a34a] hover:bg-[#15803d] text-white font-extrabold text-xs py-3 rounded-xl shadow-sm transition"
+                      >
+                        Deposit RM {selectedTier.minAmount.toLocaleString()}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleConfirmInvestment}
+                    className="w-full bg-[#16a34a] hover:bg-[#15803d] text-white font-extrabold text-xs py-3 rounded-xl shadow-sm transition"
+                  >
+                    {isIntern
+                      ? 'Activate Free Intern Plan (5 Tasks/Day)'
+                      : `Buy & Activate Now (RM ${selectedTier.minAmount.toLocaleString()})`}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Entry Sequential 2-Page Announcement Notification Popups (Cross 1 by 1) */}
         {entryNoticeStep !== null && (

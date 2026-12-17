@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { playGoatVoice, playGrassCrunch, playPastureBirdChirp } from '../utils/goatAudio';
 
 type GoatBreed =
   | 'royal_boer'
@@ -66,6 +67,12 @@ interface Particle {
 const LOGICAL_W = 800;
 const LOGICAL_H = 450;
 
+// Wooden farm feeding rack stocked with fresh green Napier grass & golden hay
+const FEED_RACK = {
+  x: 168,
+  y: 320,
+};
+
 // Stone-lined farm drinking pond & wooden water spout on right foreground
 const WATER_POOL = {
   cx: 625,
@@ -88,7 +95,7 @@ interface MeadowBlade {
 const MEADOW_BLADES: MeadowBlade[] = (() => {
   const colors = ['#3f6212', '#4d7c0f', '#65a30d', '#4ea822', '#2f8524', '#84cc16'];
   const list: MeadowBlade[] = [];
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 480; i++) {
     const seed1 = Math.sin(i * 12.9898) * 43758.5453;
     const r1 = seed1 - Math.floor(seed1);
     const seed2 = Math.sin(i * 78.233) * 43758.5453;
@@ -101,7 +108,7 @@ const MEADOW_BLADES: MeadowBlade[] = (() => {
     list.push({
       x: r1 * LOGICAL_W,
       y,
-      h: 7 + depth * 12 + r3 * 6,
+      h: 7 + depth * 13 + r3 * 6,
       lean: (r3 - 0.5) * 6,
       color: colors[i % colors.length],
     });
@@ -109,11 +116,23 @@ const MEADOW_BLADES: MeadowBlade[] = (() => {
   return list;
 })();
 
-export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
+export interface RealisticPastureCanvasProps {
+  className?: string;
+  heightClass?: string;
+  showFooterBar?: boolean;
+  soundEnabled?: boolean;
+}
+
+export const RealisticPastureCanvas: React.FC<RealisticPastureCanvasProps> = ({
   className = 'w-full',
+  heightClass = 'h-56 sm:h-60',
+  showFooterBar = true,
+  soundEnabled = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const [activityHint, setActivityHint] = useState<'grazing' | 'drinking' | 'fed'>('grazing');
 
   const stateRef = useRef<{
@@ -122,16 +141,19 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
     ripples: WaterRipple[];
     particles: Particle[];
     time: number;
+    nextAudioCheck: number;
     bgGoats: { x: number; dir: 1 | -1; phase: number }[];
   } | null>(null);
 
   if (!stateRef.current) {
     stateRef.current = {
       time: 0,
+      nextAudioCheck: 1.4,
       bgGoats: [
-        { x: 320, dir: 1, phase: 0 },
-        { x: 470, dir: -1, phase: 1.8 },
-        { x: 560, dir: 1, phase: 3.1 },
+        { x: 260, dir: 1, phase: 0 },
+        { x: 350, dir: -1, phase: 1.8 },
+        { x: 470, dir: 1, phase: 2.6 },
+        { x: 585, dir: -1, phase: 3.4 },
       ],
       patches: [
         { x: 115, y: 345, radius: 34, bitten: 0, swayOffset: 0.2 },
@@ -361,6 +383,75 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
           speed: 48,
           preferredZone: 'grass',
         },
+        // 9. Cute Spotted Baby Boer Kid eating fresh grass beside feeding rack
+        {
+          id: 'pinto-kid-eat',
+          breed: 'pinto_boer',
+          x: 215,
+          y: 342,
+          targetX: 205,
+          targetY: 334,
+          facing: -1,
+          scale: 0.64,
+          behavior: 'grazing',
+          timer: 5.1,
+          stridePhase: 0.4,
+          headAngle: 0.82,
+          targetHeadAngle: 0.82,
+          chewPhase: 1.2,
+          bellAngle: 0,
+          blinkTimer: 1.8,
+          earTwitch: 0,
+          breathOffset: 2.2,
+          speed: 46,
+          preferredZone: 'grass',
+        },
+        // 10. Young Golden-Tan Kid grazing lush foreground clover
+        {
+          id: 'tan-kid-graze',
+          breed: 'golden_tan',
+          x: 560,
+          y: 416,
+          targetX: 528,
+          targetY: 404,
+          facing: -1,
+          scale: 0.66,
+          behavior: 'grazing',
+          timer: 4.5,
+          stridePhase: 1.1,
+          headAngle: 0.9,
+          targetHeadAngle: 0.9,
+          chewPhase: 0.9,
+          bellAngle: 0,
+          blinkTimer: 2.9,
+          earTwitch: 0,
+          breathOffset: 1.5,
+          speed: 47,
+          preferredZone: 'grass',
+        },
+        // 11. Mature Black & White Dairy Buck grazing right edge meadow
+        {
+          id: 'dairy-buck-right',
+          breed: 'black_white',
+          x: 752,
+          y: 404,
+          targetX: 735,
+          targetY: 398,
+          facing: -1,
+          scale: 1.02,
+          behavior: 'grazing',
+          timer: 5.4,
+          stridePhase: 0.7,
+          headAngle: 0.92,
+          targetHeadAngle: 0.92,
+          chewPhase: 0.3,
+          bellAngle: 0.08,
+          blinkTimer: 3.3,
+          earTwitch: 0,
+          breathOffset: 2.9,
+          speed: 39,
+          preferredZone: 'grass',
+        },
       ],
     };
   }
@@ -413,6 +504,13 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
       g.timer = 7;
     });
 
+    if (soundEnabledRef.current) {
+      playGrassCrunch();
+      if (Math.random() < 0.7) {
+        playGoatVoice(Math.random() < 0.4 ? 'kid' : 'adult');
+      }
+    }
+
     setActivityHint('fed');
   };
 
@@ -455,6 +553,10 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
       chosen.targetY = WATER_POOL.cy + 4;
       chosen.facing = drinkLeft ? 1 : -1;
       chosen.timer = 7;
+    }
+
+    if (soundEnabledRef.current) {
+      playGoatVoice('adult');
     }
 
     setActivityHint('drinking');
@@ -550,6 +652,19 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
       if (!st) return;
 
       st.time += dt;
+
+      // Ambient farm goat voices, munching & bird chirps when Sound ON
+      if (soundEnabledRef.current && st.time >= st.nextAudioCheck) {
+        st.nextAudioCheck = st.time + 2.6 + Math.random() * 2.4;
+        const roll = Math.random();
+        if (roll < 0.45) {
+          playGoatVoice(Math.random() < 0.35 ? 'kid' : 'adult');
+        } else if (roll < 0.78) {
+          playGrassCrunch();
+        } else {
+          playPastureBirdChirp();
+        }
+      }
 
       // Update background fence goats walking calmly inside paddock
       for (const bg of st.bgGoats) {
@@ -1021,6 +1136,87 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
         ctx.quadraticCurveTo(b.x + b.lean * 0.5, b.y - b.h * 0.6, b.x + b.lean + windWave, b.y - b.h);
         ctx.stroke();
       }
+
+      // Lush swaying flowering bushes & tropical shrubs along left & right fence borders (gacpala)
+      const drawLushShrub = (sx: number, sy: number, scale: number, seed: number) => {
+        const sway = Math.sin(t * 2.1 + seed) * 2.5;
+        ctx.fillStyle = 'rgba(20, 65, 25, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 4 * scale, 32 * scale, 9 * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const puffs = [
+          [-16, -10, 18, '#14532d'],
+          [14, -9, 17, '#15803d'],
+          [0, -18, 21, '#16a34a'],
+          [-8, -22, 15, '#22c55e'],
+          [10, -20, 14, '#4ade80'],
+        ] as const;
+        for (const [ox, oy, r, col] of puffs) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(sx + ox * scale + sway * 0.4, sy + oy * scale, r * scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Small wild pasture blossoms
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(sx - 6 * scale + sway * 0.4, sy - 16 * scale, 2.2 * scale, 0, Math.PI * 2);
+        ctx.arc(sx + 8 * scale + sway * 0.4, sy - 12 * scale, 2 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      drawLushShrub(34, 286, 1.05, 0.4);
+      drawLushShrub(768, 286, 1.1, 1.9);
+      drawLushShrub(782, 434, 0.9, 2.7);
+      drawLushShrub(24, 434, 0.85, 1.2);
+    };
+
+    const drawFeedRack = (t: number) => {
+      const { x, y } = FEED_RACK;
+      const sway = Math.sin(t * 2.2) * 2.2;
+
+      // Ground contact shadow
+      ctx.fillStyle = 'rgba(20, 55, 20, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(x, y + 6, 48, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Fresh chopped green Napier grass & hay piled inside wooden rack
+      for (let i = -30; i <= 30; i += 5) {
+        ctx.strokeStyle = i % 10 === 0 ? '#84cc16' : '#22c55e';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + i, y - 16);
+        ctx.quadraticCurveTo(x + i + sway * 0.5, y - 28, x + i + (i * 0.15) + sway, y - 34);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#eab308';
+      ctx.beginPath();
+      ctx.ellipse(x, y - 17, 34, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wooden V-shaped slatted hay & fodder trough
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(x - 36, y - 18, 6, 24);
+      ctx.fillRect(x + 30, y - 18, 6, 24);
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.moveTo(x - 40, y - 22);
+      ctx.lineTo(x + 40, y - 22);
+      ctx.lineTo(x + 32, y - 6);
+      ctx.lineTo(x - 32, y - 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x - 38, y - 16);
+      ctx.lineTo(x + 38, y - 16);
+      ctx.moveTo(x - 34, y - 10);
+      ctx.lineTo(x + 34, y - 10);
+      ctx.stroke();
     };
 
     const drawGrassPatch = (patch: GrassPatch, t: number) => {
@@ -1666,11 +1862,13 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
 
       type Drawable =
         | { kind: 'pool'; y: number }
+        | { kind: 'rack'; y: number }
         | { kind: 'patch'; y: number; patch: GrassPatch }
         | { kind: 'goat'; y: number; goat: GoatEntity };
 
       const drawList: Drawable[] = [
         { kind: 'pool', y: WATER_POOL.cy + 4 },
+        { kind: 'rack', y: FEED_RACK.y + 4 },
         ...st.patches.map((patch) => ({ kind: 'patch' as const, y: patch.y, patch })),
         ...st.goats.map((goat) => ({ kind: 'goat' as const, y: goat.y, goat })),
       ];
@@ -1680,6 +1878,8 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
       for (const item of drawList) {
         if (item.kind === 'pool') {
           drawWaterPool(st.time, st.ripples);
+        } else if (item.kind === 'rack') {
+          drawFeedRack(st.time);
         } else if (item.kind === 'patch') {
           drawGrassPatch(item.patch, st.time);
         } else {
@@ -1703,40 +1903,44 @@ export const RealisticPastureCanvas: React.FC<{ className?: string }> = ({
 
   return (
     <div className={`w-full select-none ${className}`}>
-      <div ref={containerRef} className="relative w-full h-56 sm:h-60 overflow-hidden bg-[#dcfce7]">
+      <div
+        ref={containerRef}
+        className={`relative w-full ${heightClass} overflow-hidden bg-[#dcfce7]`}
+      >
         <canvas
           ref={canvasRef}
           onClick={(e) => handleCanvasClick(e.clientX, e.clientY)}
           className="w-full h-full block cursor-pointer"
-          aria-label="Royal Goat Farm live herd pasture with Boer and Saanen goats eating grass and drinking water"
+          aria-label="Royal Goat Farm live herd pasture with Boer, Saanen, dairy goats and baby kids eating green grass and drinking water"
         />
       </div>
-      {/* Clean hairline pasture control bar */}
-      <div className="px-3.5 py-2 bg-[#f5fbf6] border-b border-[#e2efe5] flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-[#4a6353] font-medium truncate">
-          {activityHint === 'drinking'
-            ? 'Goats drinking fresh water at pool'
-            : activityHint === 'fed'
-            ? 'Fresh grass dropped · Herd grazing'
-            : '8 Boer & Saanen goats grazing & drinking'}
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => triggerDropGrass()}
-            className="px-2.5 py-1 rounded-lg bg-[#e6f5ea] hover:bg-[#d1eed9] active:scale-95 text-[#14532d] font-bold transition"
-          >
-            Drop Grass
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerWaterSplash()}
-            className="px-2.5 py-1 rounded-lg bg-[#e0f2fe] hover:bg-[#bae6fd] active:scale-95 text-[#0369a1] font-bold transition"
-          >
-            Pour Water
-          </button>
+      {showFooterBar && (
+        <div className="px-3.5 py-2 bg-[#f5fbf6] border-b border-[#e2efe5] flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-[#4a6353] font-medium truncate">
+            {activityHint === 'drinking'
+              ? 'Goats drinking fresh water at pool'
+              : activityHint === 'fed'
+              ? 'Fresh grass dropped · Herd grazing'
+              : '11 Boer, Saanen & baby kids grazing green fodder'}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => triggerDropGrass()}
+              className="px-2.5 py-1 rounded-lg bg-[#e6f5ea] hover:bg-[#d1eed9] active:scale-95 text-[#14532d] font-bold transition"
+            >
+              Drop Grass
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerWaterSplash()}
+              className="px-2.5 py-1 rounded-lg bg-[#e0f2fe] hover:bg-[#bae6fd] active:scale-95 text-[#0369a1] font-bold transition"
+            >
+              Pour Water
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

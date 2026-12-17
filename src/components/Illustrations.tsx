@@ -255,7 +255,9 @@ export const OrderProcessingCircleIllustration: React.FC<{ className?: string }>
   </svg>
 );
 
-export const QuickActionIcon: React.FC<{ type: 'checkin' | 'event' | 'about' | 'team' | 'download' | 'help' }> = ({ type }) => {
+export const QuickActionIcon: React.FC<{
+  type: 'deposit' | 'withdraw' | 'checkin' | 'event' | 'about' | 'team' | 'download' | 'help' | 'profile';
+}> = ({ type }) => {
   switch (type) {
     case 'checkin':
       return (
@@ -392,6 +394,59 @@ export const QuickActionIcon: React.FC<{ type: 'checkin' | 'event' | 'about' | '
             <rect x="20" y="21" width="16" height="12" rx="4" fill="#ffffff" stroke="#86efac" strokeWidth="1.2" />
             <text x="28" y="29.5" textAnchor="middle" fontSize="8.5" fontWeight="900" fill="#14532d">24/7</text>
           </g>
+        </svg>
+      );
+    case 'deposit':
+      return (
+        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+          <defs>
+            <linearGradient id="qiBgDep" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#dcfce7" />
+              <stop offset="100%" stopColor="#86efac" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="52" height="52" rx="16" fill="url(#qiBgDep)" stroke="#4ade80" strokeWidth="1.5" />
+          <rect x="12" y="22" width="32" height="22" rx="5" fill="#15803d" stroke="#14532d" strokeWidth="1.6" />
+          <rect x="15" y="25" width="26" height="16" rx="3" fill="#22c55e" />
+          <circle cx="35" cy="33" r="3" fill="#fef08a" stroke="#b45309" strokeWidth="1" />
+          <g className="animate-float-gentle">
+            <circle cx="28" cy="15" r="8" fill="#fbbf24" stroke="#b45309" strokeWidth="1.5" />
+            <path d="M28 11 V19 M24.5 15.5 L28 19 L31.5 15.5" stroke="#78350f" strokeWidth="2.2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        </svg>
+      );
+    case 'withdraw':
+      return (
+        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+          <defs>
+            <linearGradient id="qiBgWd" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#fef9c3" />
+              <stop offset="100%" stopColor="#fde68a" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="52" height="52" rx="16" fill="url(#qiBgWd)" stroke="#fcd34d" strokeWidth="1.5" />
+          <rect x="12" y="25" width="32" height="20" rx="5" fill="#14532d" stroke="#052e16" strokeWidth="1.6" />
+          <rect x="17" y="29" width="22" height="4" rx="2" fill="#4ade80" />
+          <g className="animate-float-gentle">
+            <rect x="20" y="10" width="16" height="16" rx="4" fill="#fbbf24" stroke="#b45309" strokeWidth="1.5" />
+            <path d="M28 22 V14 M24.5 17.5 L28 14 L31.5 17.5" stroke="#78350f" strokeWidth="2.2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        </svg>
+      );
+    case 'profile':
+      return (
+        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+          <defs>
+            <linearGradient id="qiBgProf" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#f0fdf4" />
+              <stop offset="100%" stopColor="#d1fae5" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="52" height="52" rx="16" fill="url(#qiBgProf)" stroke="#86efac" strokeWidth="1.5" />
+          <circle cx="28" cy="21" r="7.5" fill="#fde68a" stroke="#14532d" strokeWidth="1.8" />
+          <path d="M14 44 C14 33 42 33 42 44 Z" fill="#16a34a" stroke="#14532d" strokeWidth="1.8" />
+          <circle cx="40" cy="38" r="6" fill="#ffffff" stroke="#15803d" strokeWidth="1.4" />
+          <path d="M37.5 38 L39.2 39.8 L42.8 36.2" stroke="#16a34a" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
   }

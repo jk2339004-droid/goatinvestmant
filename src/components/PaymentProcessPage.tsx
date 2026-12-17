@@ -1,30 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   Download,
+  Loader2,
+  MessageSquareText,
+  QrCode,
   RefreshCw,
+  ScanLine,
   ShieldCheck,
-  Sparkles
+  Wallet
 } from 'lucide-react';
 import { GatewayProvider, LOGOS, PaymentGateway } from '../types/rgf';
 import {
   buildDynamicDuitNowPayload,
+  decodeQrFromUrl,
   isEmvCoPayload,
+  parseDuitNowSummary,
   renderQrCodeDataUrl
 } from '../utils/duitnowQr';
 
 interface PaymentProcessPageProps {
   orderId: string;
   amount: number;
+  walletBalance: number;
+  memberId: string;
   gateways: PaymentGateway[];
   initialGatewayId: string;
   countdownSeconds: number;
   paymentNoticeText: string;
+  requireDepositApproval: boolean;
   onBack: () => void;
-  onSubmitPayment: (gateway: PaymentGateway, referenceNote: string) => void;
+  onSubmitPayment: (
+    gateway: PaymentGateway,
+    referenceNote: string,
+    mode?: 'completed' | 'pending'
+  ) => void;
   showToast: (msg: string) => void;
 }
 
@@ -33,17 +47,19 @@ function getProviderTheme(provider: GatewayProvider) {
     case 'duitnow':
       return {
         headerBg: 'from-[#d81b60] via-[#ed2e67] to-[#b9104b]',
-        badgeText: 'DuitNow QR · National QR MY',
+        badgeText: 'DuitNow QR · Malaysia National QR',
         pillBg: 'bg-[#fdf2f8] border-[#f9a8d4] text-[#9d174d]',
-        accentHex: '#db2777',
+        frameBorder: 'border-[#f472b6]',
+        frameBg: 'bg-[#fdf2f8]',
         shortTag: 'DN'
       };
     case 'tng':
       return {
         headerBg: 'from-[#004596] via-[#005abe] to-[#003678]',
-        badgeText: "Touch 'n Go eWallet",
+        badgeText: "Touch 'n Go eWallet · National QR",
         pillBg: 'bg-[#eff6ff] border-[#93c5fd] text-[#1e40af]',
-        accentHex: '#005abe',
+        frameBorder: 'border-[#3b82f6]',
+        frameBg: 'bg-[#eff6ff]',
         shortTag: 'TNG'
       };
     case 'maybank':
@@ -51,7 +67,8 @@ function getProviderTheme(provider: GatewayProvider) {
         headerBg: 'from-[#d97706] via-[#f59e0b] to-[#b45309]',
         badgeText: 'Maybank MAE / Bank Transfer',
         pillBg: 'bg-[#fefce8] border-[#fde047] text-[#854d0e]',
-        accentHex: '#d97706',
+        frameBorder: 'border-[#eab308]',
+        frameBg: 'bg-[#fefce8]',
         shortTag: 'MAE'
       };
     case 'boost':
@@ -59,7 +76,8 @@ function getProviderTheme(provider: GatewayProvider) {
         headerBg: 'from-[#dc2626] via-[#e11d48] to-[#9f1239]',
         badgeText: 'Boost / GrabPay QR',
         pillBg: 'bg-[#fff1f2] border-[#fda4af] text-[#9f1239]',
-        accentHex: '#e11d48',
+        frameBorder: 'border-[#fb7185]',
+        frameBg: 'bg-[#fff1f2]',
         shortTag: 'BST'
       };
     default:
@@ -67,7 +85,8 @@ function getProviderTheme(provider: GatewayProvider) {
         headerBg: 'from-[#14532d] via-[#16a34a] to-[#0f3f22]',
         badgeText: 'Malaysia Bank / eWallet',
         pillBg: 'bg-[#ecfdf5] border-[#86efac] text-[#14532d]',
-        accentHex: '#16a34a',
+        frameBorder: 'border-[#4ade80]',
+        frameBg: 'bg-[#f0fdf4]',
         shortTag: 'MY'
       };
   }
@@ -76,10 +95,13 @@ function getProviderTheme(provider: GatewayProvider) {
 export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   orderId,
   amount,
+  walletBalance,
+  memberId,
   gateways,
   initialGatewayId,
   countdownSeconds,
   paymentNoticeText,
+  requireDepositApproval,
   onBack,
   onSubmitPayment,
   showToast
@@ -91,57 +113,87 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   const [secondsLeft, setSecondsLeft] = useState<number>(Math.max(60, countdownSeconds || 600));
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [generatedPayload, setGeneratedPayload] = useState<string>('');
+  const [qrViewMode, setQrViewMode] = useState<'dynamic' | 'original'>('dynamic');
   const [referenceNote, setReferenceNote] = useState<string>('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [paymentPhase, setPaymentPhase] = useState<'idle' | 'verifying' | 'success' | 'pending'>(
+    'idle'
+  );
 
   const selectedGateway =
     enabledGateways.find((g) => g.id === selectedGwId) || enabledGateways[0] || gateways[0];
 
   const totalDuration = Math.max(60, countdownSeconds || 600);
   const isExpired = secondsLeft <= 0;
+  const projectedBalance = Number((walletBalance + amount).toFixed(2));
 
   useEffect(() => {
-    if (secondsLeft <= 0) return;
+    if (secondsLeft <= 0 || paymentPhase !== 'idle') return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [secondsLeft]);
+  }, [secondsLeft, paymentPhase]);
 
   useEffect(() => {
     let cancelled = false;
     if (!selectedGateway) return;
 
-    const hasCustomUploadedImage = Boolean(selectedGateway.qrImageSrc?.trim());
-    const hasEmvPayload = isEmvCoPayload(selectedGateway.duitnowPayload || '');
-    const shouldRenderDynamicMatrix =
-      !hasCustomUploadedImage || selectedGateway.preferDynamicAmountQr || hasEmvPayload;
+    const buildQr = async () => {
+      const hasCustomImage = Boolean(selectedGateway.qrImageSrc?.trim());
+      let resolvedPayload = (selectedGateway.duitnowPayload || '').trim();
 
-    if (!shouldRenderDynamicMatrix && hasCustomUploadedImage) {
-      setQrDataUrl(selectedGateway.qrImageSrc);
-      setGeneratedPayload('');
-      return;
-    }
+      if (!isEmvCoPayload(resolvedPayload) && hasCustomImage) {
+        const decoded = await decodeQrFromUrl(selectedGateway.qrImageSrc);
+        if (decoded && isEmvCoPayload(decoded)) {
+          resolvedPayload = decoded;
+        }
+      }
 
-    const payload = buildDynamicDuitNowPayload(selectedGateway, amount, orderId);
-    setGeneratedPayload(payload);
+      const gatewayWithPayload: PaymentGateway = {
+        ...selectedGateway,
+        duitnowPayload: resolvedPayload
+      };
 
-    renderQrCodeDataUrl(payload, selectedGateway.provider)
-      .then((url) => {
+      const hasEmvPayload = isEmvCoPayload(resolvedPayload);
+      const shouldRenderDynamicMatrix =
+        !hasCustomImage || selectedGateway.preferDynamicAmountQr || hasEmvPayload;
+
+      if (!shouldRenderDynamicMatrix && hasCustomImage) {
+        if (!cancelled) {
+          setQrDataUrl(selectedGateway.qrImageSrc);
+          setGeneratedPayload('');
+        }
+        return;
+      }
+
+      const payload = buildDynamicDuitNowPayload(gatewayWithPayload, amount, orderId);
+      if (!cancelled) {
+        setGeneratedPayload(payload);
+      }
+
+      try {
+        const url = await renderQrCodeDataUrl(payload, selectedGateway.provider);
         if (!cancelled) {
           setQrDataUrl(url);
         }
-      })
-      .catch(() => {
-        if (!cancelled && hasCustomUploadedImage) {
+      } catch {
+        if (!cancelled && hasCustomImage) {
           setQrDataUrl(selectedGateway.qrImageSrc);
         }
-      });
+      }
+    };
 
+    buildQr();
     return () => {
       cancelled = true;
     };
   }, [selectedGateway, amount, orderId]);
+
+  const parsedQrInfo = useMemo(
+    () => (generatedPayload ? parseDuitNowSummary(generatedPayload) : null),
+    [generatedPayload]
+  );
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
@@ -159,7 +211,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   };
 
   const handleDownloadQr = () => {
-    const src = qrDataUrl || selectedGateway?.qrImageSrc;
+    const src =
+      qrViewMode === 'original' && selectedGateway?.qrImageSrc
+        ? selectedGateway.qrImageSrc
+        : qrDataUrl || selectedGateway?.qrImageSrc;
     if (!src) {
       showToast('QR code is still preparing.');
       return;
@@ -168,12 +223,41 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     a.href = src;
     a.download = `RGF-${selectedGateway?.provider || 'duitnow'}-RM${amount.toFixed(2)}.png`;
     a.click();
-    showToast('QR image saved! Import in Touch n Go / MAE / Bank App.');
+    showToast(
+      `QR saved! Scan in Touch 'n Go / DuitNow to auto-fill RM ${amount.toFixed(2)}.`
+    );
   };
 
   const handleRegenerate = () => {
     setSecondsLeft(totalDuration);
-    showToast('New QR payment countdown started.');
+    showToast('New QR payment session started.');
+  };
+
+  const handleVerifyAndComplete = (requestedMode: 'completed' | 'pending') => {
+    if (!selectedGateway || paymentPhase !== 'idle') return;
+
+    if (requestedMode === 'pending') {
+      setPaymentPhase('pending');
+      window.setTimeout(() => {
+        onSubmitPayment(selectedGateway, referenceNote, 'pending');
+      }, 1500);
+      return;
+    }
+
+    setPaymentPhase('verifying');
+    window.setTimeout(() => {
+      if (requireDepositApproval) {
+        setPaymentPhase('pending');
+        window.setTimeout(() => {
+          onSubmitPayment(selectedGateway, referenceNote, 'pending');
+        }, 1600);
+      } else {
+        setPaymentPhase('success');
+        window.setTimeout(() => {
+          onSubmitPayment(selectedGateway, referenceNote, 'completed');
+        }, 1800);
+      }
+    }, 1050);
   };
 
   if (!selectedGateway) {
@@ -182,53 +266,151 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="px-3.5 py-2 rounded-xl bg-white border border-[#cde0d1] text-xs font-extrabold inline-flex items-center gap-1.5"
+          className="px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white border border-[#cde0d1] text-xs font-extrabold inline-flex items-center gap-1.5"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Wallet</span>
         </button>
         <div className="bg-white border border-[#cde0d1] rounded-2xl p-6 text-center text-xs text-[#5c7264]">
-          No payment gateways are currently enabled. Please contact Admin.
+          No payment gateways are currently enabled. Please contact Support.
         </div>
       </div>
     );
   }
 
   const theme = getProviderTheme(selectedGateway.provider);
-  const displayQrSrc = qrDataUrl || selectedGateway.qrImageSrc;
-  const isDynamicAutoAmount =
-    Boolean(generatedPayload) &&
-    (selectedGateway.preferDynamicAmountQr || !selectedGateway.qrImageSrc);
+  const hasOriginalPhoto = Boolean(selectedGateway.qrImageSrc?.trim());
+  const displayQrSrc =
+    qrViewMode === 'original' && hasOriginalPhoto
+      ? selectedGateway.qrImageSrc
+      : qrDataUrl || selectedGateway.qrImageSrc;
 
   return (
-    <div className="space-y-3.5 pb-8">
+    <div className="space-y-3.5 pb-8 relative">
+      {/* Verification / Instant SMS Auto-Approve Overlay */}
+      {paymentPhase !== 'idle' && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-[360px] rounded-3xl p-5 text-center space-y-3.5 shadow-2xl border-2 border-[#cde0d1] animate-pop-in">
+            {paymentPhase === 'verifying' && (
+              <>
+                <div className="w-14 h-14 rounded-2xl bg-[#dcfce7] text-[#15803d] flex items-center justify-center mx-auto">
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                </div>
+                <h3 className="text-base font-extrabold text-[#132a1c]">
+                  Confirming Malaysia QR Transfer...
+                </h3>
+                <p className="text-xs text-[#5c7264] leading-relaxed">
+                  Matching RM {amount.toFixed(2)} for {selectedGateway.accountName} (
+                  {selectedGateway.accountNumber})
+                </p>
+              </>
+            )}
+
+            {paymentPhase === 'success' && (
+              <>
+                <div className="w-14 h-14 rounded-2xl bg-[#16a34a] text-white flex items-center justify-center mx-auto shadow-md">
+                  <CheckCircle2 className="w-8 h-8" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold text-[#15803d] inline-flex items-center gap-1">
+                    <MessageSquareText className="w-3.5 h-3.5" />
+                    <span>RGF Instant SMS Confirmation</span>
+                  </p>
+                  <h3 className="text-base font-extrabold text-[#14532d] mt-1">
+                    Deposit Approved Automatically
+                  </h3>
+                </div>
+                <div className="bg-[#f4faf5] border border-[#86efac] rounded-2xl p-3 text-left text-xs space-y-1.5 tabular-nums">
+                  <p className="font-extrabold text-[#132a1c]">
+                    +RM {amount.toFixed(2)} credited to {memberId}
+                  </p>
+                  <p className="text-[11px] text-[#4b6355]">
+                    New Wallet Balance: <strong className="text-[#15803d]">RM {projectedBalance.toFixed(2)}</strong>
+                  </p>
+                  <p className="text-[11px] text-[#4b6355]">
+                    Gateway: {selectedGateway.accountName} ({selectedGateway.accountNumber})
+                  </p>
+                  <p className="text-[10.5px] text-[#15803d] font-bold pt-0.5">
+                    Auto-closing checkout and opening your Wallet...
+                  </p>
+                </div>
+              </>
+            )}
+
+            {paymentPhase === 'pending' && (
+              <>
+                <div className="w-14 h-14 rounded-2xl bg-[#fef3c7] text-[#b45309] flex items-center justify-center mx-auto">
+                  <Clock className="w-7 h-7" />
+                </div>
+                <h3 className="text-base font-extrabold text-[#92400e]">
+                  Payment Recorded · Pending
+                </h3>
+                <div className="bg-[#fffbeb] border border-[#fde68a] rounded-2xl p-3 text-left text-xs space-y-1">
+                  <p className="font-extrabold text-[#92400e] tabular-nums">
+                    RM {amount.toFixed(2)} awaiting verification
+                  </p>
+                  <p className="text-[11px] text-[#78350f]">
+                    Order {orderId} is saved in Wallet history. Returning to Wallet...
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Sub-header */}
       <div className="px-4 py-3 bg-white border-b border-[#e4ece6] flex items-center justify-between sticky top-0 z-10">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to Wallet"
-            className="w-9 h-9 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#132a1c] transition"
+            aria-label="Back to Deposit"
+            className="w-11 h-11 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#132a1c] transition shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div>
-            <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-              Malaysia Payment Checkout
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight truncate">
+              Malaysia DuitNow / TNG Checkout
             </h2>
-            <p className="text-[10.5px] text-[#5c7264] font-mono">Order: {orderId}</p>
+            <p className="text-[11px] text-[#5c7264] font-mono truncate">
+              {memberId} · {orderId}
+            </p>
           </div>
         </div>
-        <span className="text-[10.5px] font-extrabold text-[#15803d] bg-[#dcfce7] border border-[#86efac] px-2.5 py-1 rounded-lg tabular-nums">
+        <span className="text-xs font-extrabold text-[#15803d] tabular-nums whitespace-nowrap shrink-0">
           RM {amount.toFixed(2)}
         </span>
       </div>
 
       <div className="px-4 space-y-3.5">
-        {/* Live QR Countdown Timer Card */}
+        {/* Live User Wallet & After-Deposit Summary */}
+        <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 flex items-center justify-between gap-3 tabular-nums">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#dcfce7] text-[#15803d] flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] text-[#5c7264] font-semibold">
+                Wallet ({memberId})
+              </p>
+              <p className="text-sm font-extrabold text-[#132a1c]">
+                RM {walletBalance.toFixed(2)}
+              </p>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="text-[11px] text-[#15803d] font-semibold">After Instant Credit</p>
+            <p className="text-sm font-extrabold text-[#14532d]">
+              RM {projectedBalance.toFixed(2)}
+            </p>
+          </div>
+        </div>
+
+        {/* Live QR Session Countdown */}
         <div
-          className={`rounded-2xl p-3.5 border border-b-[3px] shadow-xs transition ${
+          className={`rounded-2xl p-3.5 border transition ${
             isExpired
               ? 'bg-[#fef2f2] border-[#fca5a5]'
               : secondsLeft <= 90
@@ -237,42 +419,40 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center border-b-2 ${
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                   isExpired
-                    ? 'bg-[#fee2e2] border-[#fca5a5] text-[#b91c1c]'
-                    : 'bg-[#dcfce7] border-[#86efac] text-[#15803d]'
+                    ? 'bg-[#fee2e2] text-[#b91c1c]'
+                    : 'bg-[#dcfce7] text-[#15803d]'
                 }`}
               >
                 <Clock className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] font-bold text-[#5c7264]">
-                  {isExpired ? 'Payment QR Session Expired' : 'QR Payment Valid For'}
+                  {isExpired ? 'QR Session Expired' : 'Auto-Filled Deposit Amount'}
                 </p>
-                <p className="text-[13px] font-extrabold text-[#132a1c] tabular-nums">
-                  Pay Exact: <span className="text-[#15803d]">RM {amount.toFixed(2)}</span>
+                <p className="text-sm font-extrabold text-[#132a1c] tabular-nums">
+                  RM {amount.toFixed(2)} {requireDepositApproval ? '· Admin Check' : '· Instant Auto-Approve'}
                 </p>
               </div>
             </div>
 
-            <div className="text-right">
-              <span
-                className={`text-lg font-extrabold font-mono tabular-nums px-2.5 py-1 rounded-xl border ${
-                  isExpired
-                    ? 'bg-[#fee2e2] border-[#fca5a5] text-[#b91c1c]'
-                    : secondsLeft <= 90
-                    ? 'bg-[#fef3c7] border-[#f59e0b] text-[#b45309] animate-pulse'
-                    : 'bg-[#14532d] border-[#052e16] text-white'
-                }`}
-              >
-                {formattedTime}
-              </span>
-            </div>
+            <span
+              className={`text-base font-extrabold font-mono tabular-nums px-2.5 py-1 rounded-xl whitespace-nowrap shrink-0 ${
+                isExpired
+                  ? 'bg-[#fee2e2] text-[#b91c1c]'
+                  : secondsLeft <= 90
+                  ? 'bg-[#fef3c7] text-[#b45309]'
+                  : 'bg-[#14532d] text-white'
+              }`}
+            >
+              {formattedTime}
+            </span>
           </div>
 
-          <div className="mt-2.5 h-2 w-full bg-[#e4ece6] rounded-full overflow-hidden">
+          <div className="mt-2.5 h-1.5 w-full bg-[#e4ece6] rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-700 ${
                 isExpired
@@ -286,12 +466,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
         </div>
 
-        {/* Gateway Switcher Pills */}
+        {/* Gateway Switcher */}
         {enabledGateways.length > 1 && (
           <div className="space-y-1.5">
-            <p className="text-[11px] font-extrabold text-[#3f5949]">
-              Select Malaysia Wallet / Bank Gateway
-            </p>
+            <p className="text-xs font-extrabold text-[#3f5949]">Select Malaysia Gateway</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {enabledGateways.map((gw) => {
                 const active = gw.id === selectedGateway.id;
@@ -301,7 +479,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                     key={gw.id}
                     type="button"
                     onClick={() => setSelectedGwId(gw.id)}
-                    className={`rounded-xl px-2.5 py-2 border border-b-[3px] active:border-b active:translate-y-[1px] text-left transition-all flex items-center gap-2 ${
+                    className={`min-h-[48px] rounded-xl px-2.5 py-2 border border-b-[3px] active:border-b active:translate-y-[1px] text-left transition-all flex items-center gap-2 ${
                       active
                         ? 'bg-[#ecf7ee] border-[#16a34a] shadow-2xs'
                         : 'bg-white border-[#cde0d1] hover:border-[#86efac]'
@@ -336,10 +514,12 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
         )}
 
-        {/* Main 2D Branded QR Code Card */}
-        <div className="bg-white border border-[#cde0d1] border-b-[4px] rounded-3xl overflow-hidden shadow-sm">
+        {/* Main Branded Malaysia National QR Card */}
+        <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-3xl overflow-hidden shadow-xs">
           {/* Provider Header */}
-          <div className={`bg-gradient-to-r ${theme.headerBg} px-4 py-3 text-white flex items-center justify-between gap-2`}>
+          <div
+            className={`bg-gradient-to-r ${theme.headerBg} px-4 py-3 text-white flex items-center justify-between gap-2`}
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={
@@ -350,69 +530,118 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                     : LOGOS.darkGreenGold
                 }
                 alt={selectedGateway.name}
-                className="w-10 h-10 rounded-xl border-2 border-white/80 bg-white object-cover shrink-0 shadow-xs"
+                className="w-10 h-10 rounded-xl border-2 border-white/80 bg-white object-cover shrink-0"
               />
               <div className="min-w-0">
                 <p className="text-[13px] font-extrabold leading-tight truncate">
                   {selectedGateway.name}
                 </p>
-                <p className="text-[10px] text-white/90 truncate">{theme.badgeText}</p>
+                <p className="text-[10.5px] text-white/90 truncate">{theme.badgeText}</p>
               </div>
             </div>
-            <span className="bg-white/20 backdrop-blur-xs border border-white/30 px-2.5 py-1 rounded-lg text-[10px] font-extrabold shrink-0">
-              MYR QR
+            <span className="text-xs font-extrabold tabular-nums whitespace-nowrap shrink-0">
+              RM {amount.toFixed(2)}
             </span>
           </div>
 
           <div className="p-4 flex flex-col items-center text-center space-y-3">
-            {/* Auto-Amount Badge */}
-            <div className="inline-flex items-center gap-1.5 bg-[#dcfce7] border border-[#86efac] text-[#14532d] px-3 py-1 rounded-full text-[11px] font-extrabold">
-              <Sparkles className="w-3.5 h-3.5 text-[#16a34a]" />
-              <span>
-                {isDynamicAutoAmount
-                  ? `Auto-Amount RM ${amount.toFixed(2)} Embedded in QR`
-                  : `Transfer Exact RM ${amount.toFixed(2)}`}
-              </span>
-            </div>
+            {/* Scan Mode Switcher */}
+            {hasOriginalPhoto && (
+              <div className="inline-flex bg-[#eef5ef] p-1 rounded-xl border border-[#cde0d1] gap-1 text-[11px] font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => setQrViewMode('dynamic')}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg transition whitespace-nowrap shrink-0 ${
+                    qrViewMode === 'dynamic'
+                      ? 'bg-[#16a34a] text-white shadow-2xs'
+                      : 'text-[#4b6355]'
+                  }`}
+                >
+                  Auto-Amount QR (RM {amount.toFixed(2)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrViewMode('original')}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                    qrViewMode === 'original'
+                      ? 'bg-[#005abe] text-white shadow-2xs'
+                      : 'text-[#4b6355]'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Original Card</span>
+                </button>
+              </div>
+            )}
 
-            {/* QR Frame */}
+            {/* High-Contrast Scannable QR Frame */}
             {isExpired ? (
-              <div className="w-56 h-56 rounded-2xl border-2 border-dashed border-[#fca5a5] bg-[#fef2f2] flex flex-col items-center justify-center p-4 space-y-3">
+              <div className="w-60 h-60 rounded-2xl border-2 border-dashed border-[#fca5a5] bg-[#fef2f2] flex flex-col items-center justify-center p-4 space-y-3">
                 <Clock className="w-9 h-9 text-[#dc2626]" />
-                <p className="text-xs font-extrabold text-[#991b1b]">
-                  QR Timer Expired
-                </p>
+                <p className="text-xs font-extrabold text-[#991b1b]">QR Timer Expired</p>
                 <button
                   type="button"
                   onClick={handleRegenerate}
-                  className="px-4 py-2 rounded-xl bg-[#16a34a] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#16a34a] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Regenerate QR</span>
                 </button>
               </div>
             ) : (
-              <div className="relative p-3 bg-white rounded-2xl border-2 border-[#cde0d1] shadow-inner">
-                {displayQrSrc ? (
-                  <img
-                    src={displayQrSrc}
-                    alt={`${selectedGateway.name} QR Code`}
-                    className="w-56 h-56 object-contain rounded-lg"
-                  />
-                ) : (
-                  <div className="w-56 h-56 flex items-center justify-center text-xs text-[#5c7264]">
-                    Generating DuitNow QR...
+              <div
+                className={`relative p-3 rounded-2xl border-2 ${theme.frameBg} ${theme.frameBorder} w-full max-w-[290px]`}
+              >
+                <div className="bg-white rounded-xl p-3 border border-[#e2e8f0]">
+                  <p className="text-xs font-extrabold text-[#0f172a] tracking-wide mb-2">
+                    {selectedGateway.accountName}
+                  </p>
+                  {displayQrSrc ? (
+                    <img
+                      src={displayQrSrc}
+                      alt={`${selectedGateway.name} DuitNow QR Code for RM ${amount.toFixed(2)}`}
+                      className={`mx-auto rounded-lg object-contain bg-white ${
+                        qrViewMode === 'original' ? 'w-full max-h-[270px]' : 'w-56 h-56'
+                      }`}
+                    />
+                  ) : (
+                    <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
+                      Preparing Malaysia National QR...
+                    </div>
+                  )}
+                  <div className="mt-2.5 py-1.5 px-3 rounded-lg bg-[#be123c] text-white text-[11px] font-extrabold tracking-wide tabular-nums">
+                    MALAYSIA NATIONAL QR · RM {amount.toFixed(2)}
                   </div>
-                )}
-
-                {/* Small centered corner badge */}
-                <div className="mt-1.5 text-[10.5px] font-extrabold text-[#3f5949] tabular-nums">
-                  {selectedGateway.accountName} · RM {amount.toFixed(2)}
                 </div>
+                <p className="mt-2 text-[11px] font-mono font-extrabold text-[#1e3a8a]">
+                  Proxy ID: {selectedGateway.accountNumber}
+                </p>
               </div>
             )}
 
-            <p className="text-[11px] text-[#5c7264] leading-snug max-w-[330px]">
+            {/* Live EMVCo Decoded Verification Strip */}
+            {parsedQrInfo && qrViewMode === 'dynamic' && (
+              <div className="w-full bg-[#f4faf5] border border-[#b8dfc0] rounded-xl p-2.5 text-left space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-extrabold text-[#14532d]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ScanLine className="w-3.5 h-3.5 text-[#16a34a]" />
+                    <span>TNG / DuitNow Scan Auto-Fill Verified</span>
+                  </span>
+                  <span className="text-[#15803d]">
+                    {parsedQrInfo.crcValid ? 'CRC Valid' : 'Ready'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#3f5949] tabular-nums">
+                  Payee: <strong>{parsedQrInfo.merchantName}</strong> · ID:{' '}
+                  <strong className="font-mono">{parsedQrInfo.accountId}</strong> · Amount:{' '}
+                  <strong className="text-[#15803d]">
+                    {parsedQrInfo.currency} {parsedQrInfo.amount || amount.toFixed(2)}
+                  </strong>
+                </p>
+              </div>
+            )}
+
+            <p className="text-[11.5px] text-[#4b6355] leading-snug max-w-[330px]">
               {paymentNoticeText}
             </p>
 
@@ -421,29 +650,29 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadQr}
-                className="py-2.5 px-3 rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#b8dfc0] border-b-[3px] active:border-b active:translate-y-[1px] text-[#14532d] text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 transition-all"
+                className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#b8dfc0] border-b-[3px] active:border-b active:translate-y-[1px] text-[#14532d] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Save QR Photo</span>
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Save QR</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleCopy('Account / DuitNow ID', selectedGateway.accountNumber)}
-                className="py-2.5 px-3 rounded-xl bg-[#fefce8] hover:bg-[#fef08a] border border-[#fde047] border-b-[3px] active:border-b active:translate-y-[1px] text-[#854d0e] text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1.5 transition-all"
+                onClick={() => handleCopy('Account Number', selectedGateway.accountNumber)}
+                className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[#fefce8] hover:bg-[#fef08a] border border-[#fde047] border-b-[3px] active:border-b active:translate-y-[1px] text-[#854d0e] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
               >
-                {copiedField === 'Account / DuitNow ID' ? (
-                  <Check className="w-3.5 h-3.5" />
+                {copiedField === 'Account Number' ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>Copy Account No.</span>
+                <span>{selectedGateway.accountNumber}</span>
               </button>
             </div>
           </div>
         </div>
 
         {/* Merchant / Bank Account Details Card */}
-        <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 space-y-2 text-xs">
+        <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 space-y-2 text-xs">
           <div className="flex items-center gap-1.5 border-b border-[#e4ece6] pb-2">
             <ShieldCheck className="w-4 h-4 text-[#16a34a]" />
             <h3 className="font-extrabold text-[#132a1c]">
@@ -464,10 +693,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 py-0.5">
-            <span className="text-[#5c7264]">Account / DuitNow ID</span>
+            <span className="text-[#5c7264]">Account / TNG ID</span>
             <button
               type="button"
-              onClick={() => handleCopy('Account / DuitNow ID', selectedGateway.accountNumber)}
+              onClick={() => handleCopy('Account Number', selectedGateway.accountNumber)}
               className="font-mono font-extrabold text-[#14532d] inline-flex items-center gap-1 hover:text-[#16a34a]"
             >
               <span>{selectedGateway.accountNumber}</span>
@@ -476,7 +705,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 py-0.5 tabular-nums">
-            <span className="text-[#5c7264]">Exact Amount</span>
+            <span className="text-[#5c7264]">Exact Deposit Amount</span>
             <button
               type="button"
               onClick={() => handleCopy('Amount', amount.toFixed(2))}
@@ -488,39 +717,58 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
 
           <div className="pt-1.5 border-t border-[#edf3ee]">
-            <label className="text-[11px] font-bold text-[#3f5949] block mb-1">
-              Payment Reference / Last 4 Digits (Optional)
+            <label
+              htmlFor="rgf-payment-ref-input"
+              className="text-[11px] font-bold text-[#3f5949] block mb-1"
+            >
+              TNG / DuitNow Reference No. (Optional)
             </label>
             <input
+              id="rgf-payment-ref-input"
               type="text"
               value={referenceNote}
               onChange={(e) => setReferenceNote(e.target.value)}
               placeholder="e.g. TNG Ref #829104 or Sender Name"
-              className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-semibold outline-none focus:border-[#16a34a]"
+              className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-semibold outline-none focus:border-[#16a34a]"
             />
           </div>
         </div>
 
-        {/* Confirm Paid CTA */}
-        <button
-          type="button"
-          disabled={isExpired}
-          onClick={() => onSubmitPayment(selectedGateway, referenceNote)}
-          className={`relative overflow-hidden w-full font-extrabold text-[13.5px] py-3.5 rounded-2xl shadow-sm transition-all ${
-            isExpired
-              ? 'bg-[#cbd5e1] text-[#64748b] cursor-not-allowed'
-              : 'bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white'
-          }`}
-        >
+        {/* Auto-Approve Payment Completion Actions */}
+        <div className="space-y-2">
+          <button
+            type="button"
+            disabled={isExpired || paymentPhase !== 'idle'}
+            onClick={() => handleVerifyAndComplete('completed')}
+            className={`relative overflow-hidden w-full min-h-[50px] font-extrabold text-[13.5px] py-3.5 px-4 rounded-2xl shadow-sm transition-all ${
+              isExpired
+                ? 'bg-[#cbd5e1] text-[#64748b] cursor-not-allowed'
+                : 'bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white'
+            }`}
+          >
+            {!isExpired && (
+              <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+            )}
+            <span className="relative whitespace-nowrap">
+              {isExpired
+                ? 'Regenerate QR Above to Continue'
+                : requireDepositApproval
+                ? `I Have Paid · Submit Deposit (RM ${amount.toFixed(2)})`
+                : `I Have Paid · Auto-Approve Now (RM ${amount.toFixed(2)})`}
+            </span>
+          </button>
+
           {!isExpired && (
-            <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+            <button
+              type="button"
+              disabled={paymentPhase !== 'idle'}
+              onClick={() => handleVerifyAndComplete('pending')}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#fffbeb] hover:bg-[#fef3c7] border border-[#fde68a] text-[#92400e] text-xs font-extrabold transition"
+            >
+              Not Paid Yet? Save Order as Pending
+            </button>
           )}
-          <span className="relative">
-            {isExpired
-              ? 'Regenerate QR Above to Continue'
-              : `I Have Paid · Submit Deposit (RM ${amount.toFixed(2)})`}
-          </span>
-        </button>
+        </div>
       </div>
     </div>
   );

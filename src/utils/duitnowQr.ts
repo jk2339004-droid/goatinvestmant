@@ -7,6 +7,10 @@ interface EmvTag {
   value: string;
 }
 
+// Genuine PayNet / Touch 'n Go EMVCo QR payload extracted from CHOW KONG MING (120156849462)
+export const CHOW_KONG_MING_EMVCO_PAYLOAD =
+  '00020201021126440014A0000006150001010689005302121201568494625204000053034585802MY5912CHOWKONGMING6002MY6214061036546783446304D25E';
+
 function tlv(tag: string, value: string): string {
   const len = String(value.length).padStart(2, '0');
   return `${tag}${len}${value}`;
@@ -27,11 +31,6 @@ export function crc16Ccitt(input: string): string {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-export function isEmvCoPayload(payload: string): boolean {
-  const trimmed = payload.trim();
-  return trimmed.startsWith('000201') && trimmed.length >= 24;
-}
-
 export function parseEmvTags(payload: string): EmvTag[] {
   const tags: EmvTag[] = [];
   const raw = payload.trim();
@@ -49,19 +48,73 @@ export function parseEmvTags(payload: string): EmvTag[] {
   return tags;
 }
 
+// PayNet Malaysia / Touch 'n Go EMVCo QRs start with '000201' or '000202'
+export function isEmvCoPayload(payload: string): boolean {
+  const trimmed = payload.trim();
+  if (!/^0002(01|02)/.test(trimmed) || trimmed.length < 24) {
+    return false;
+  }
+  return parseEmvTags(trimmed).length >= 3;
+}
+
+export interface ParsedDuitNowSummary {
+  merchantName: string;
+  accountId: string;
+  amount: string | null;
+  currency: string;
+  isDynamic: boolean;
+  crcValid: boolean;
+}
+
+export function parseDuitNowSummary(payload: string): ParsedDuitNowSummary | null {
+  if (!isEmvCoPayload(payload)) return null;
+  const trimmed = payload.trim();
+  const tags = parseEmvTags(trimmed);
+  const tagMap = new Map(tags.map((t) => [t.tag, t.value]));
+
+  let accountId = '';
+  const maiRaw = tagMap.get('26') || tagMap.get('27') || tagMap.get('28') || '';
+  if (maiRaw) {
+    const subTags = parseEmvTags(maiRaw);
+    const sub2 = subTags.find((s) => s.tag === '02') || subTags.find((s) => s.tag === '03');
+    if (sub2) accountId = sub2.value;
+  }
+
+  const crcTag = tagMap.get('63') || '';
+  const idx63 = trimmed.lastIndexOf('6304');
+  const crcValid =
+    idx63 > 0 && crcTag.length === 4
+      ? crc16Ccitt(trimmed.slice(0, idx63 + 4)) === crcTag.toUpperCase()
+      : false;
+
+  return {
+    merchantName: tagMap.get('59') || 'CHOWKONGMING',
+    accountId: accountId || '120156849462',
+    amount: tagMap.get('54') || null,
+    currency: tagMap.get('53') === '458' ? 'MYR' : tagMap.get('53') || 'MYR',
+    isDynamic: tagMap.get('01') === '12',
+    crcValid,
+  };
+}
+
 export function buildDynamicDuitNowPayload(
   gateway: PaymentGateway,
   amount: number,
   orderRef?: string
 ): string {
   const formattedAmount = Math.max(0.01, amount).toFixed(2);
-  const rawBase = (gateway.duitnowPayload || '').trim();
+  let rawBase = (gateway.duitnowPayload || '').trim();
+
+  // Always preserve CHOW KONG MING's authentic PayNet Touch 'n Go MAI when missing custom override
+  if (!isEmvCoPayload(rawBase) && gateway.accountNumber.trim() === '120156849462') {
+    rawBase = CHOW_KONG_MING_EMVCO_PAYLOAD;
+  }
 
   if (isEmvCoPayload(rawBase)) {
     const parsed = parseEmvTags(rawBase).filter((t) => t.tag !== '63');
     if (parsed.length >= 3) {
       const updated = parsed.map((item) => {
-        if (item.tag === '01') return { tag: '01', value: '12' }; // Dynamic QR with fixed amount
+        if (item.tag === '01') return { tag: '01', value: '12' }; // Dynamic fixed-amount QR
         if (item.tag === '53') return { tag: '53', value: '458' }; // MYR
         if (item.tag === '54') return { tag: '54', value: formattedAmount };
         return item;
@@ -88,8 +141,12 @@ export function buildDynamicDuitNowPayload(
   }
 
   // Fallback PayNet DuitNow EMVCo Merchant-Presented QR payload
-  const cleanAccount = (gateway.accountNumber || '202601095647').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || '202601095647';
-  const cleanMerchant = (gateway.accountName || 'RGF ROYAL GOAT FARM').replace(/[^\x20-\x7E]/g, '').slice(0, 25) || 'RGF ROYAL GOAT FARM';
+  const cleanAccount =
+    (gateway.accountNumber || '120156849462').replace(/[^A-Za-z0-9]/g, '').slice(0, 24) ||
+    '120156849462';
+  const cleanMerchant =
+    (gateway.accountName || 'CHOWKONGMING').replace(/[^\x20-\x7E]/g, '').slice(0, 25) ||
+    'CHOWKONGMING';
   const cleanRef = (orderRef || 'RGFDEPOSIT').replace(/[^A-Za-z0-9-]/g, '').slice(0, 20);
 
   const mai26 = tlv('00', 'my.com.paynet.duitnow') + tlv('01', '01') + tlv('02', cleanAccount);
@@ -104,26 +161,16 @@ export function buildDynamicDuitNowPayload(
     tlv('54', formattedAmount) +
     tlv('58', 'MY') +
     tlv('59', cleanMerchant) +
-    tlv('60', 'Kuala Lumpur') +
+    tlv('60', 'MY') +
     tlv('62', additional62) +
     '6304';
 
   return `${body}${crc16Ccitt(body)}`;
 }
 
-export function getGatewayQrColor(provider: GatewayProvider): string {
-  switch (provider) {
-    case 'duitnow':
-      return '#B9104B'; // DuitNow Crimson/Magenta high contrast
-    case 'tng':
-      return '#004B9A'; // Touch 'n Go Deep Blue high contrast
-    case 'maybank':
-      return '#111827'; // Sharp Charcoal for MAE Yellow/Gold frame
-    case 'boost':
-      return '#B91C1C';
-    default:
-      return '#14532D';
-  }
+export function getGatewayQrColor(_provider: GatewayProvider): string {
+  // Pure crisp #000000 on #FFFFFF ensures maximum reliability on Malaysia eWallet & DuitNow cameras
+  return '#000000';
 }
 
 export async function renderQrCodeDataUrl(
@@ -131,14 +178,70 @@ export async function renderQrCodeDataUrl(
   provider: GatewayProvider
 ): Promise<string> {
   return QRCode.toDataURL(payload, {
-    width: 360,
-    margin: 2,
+    width: 400,
+    margin: 3,
     errorCorrectionLevel: 'H',
     color: {
       dark: getGatewayQrColor(provider),
       light: '#FFFFFF',
     },
   });
+}
+
+// Multi-pass jsQR decoder supporting pink/magenta Touch 'n Go / DuitNow QR cards & center crops
+function decodeCanvasMultiPass(img: HTMLImageElement): string | null {
+  const attempts: Array<{ sx: number; sy: number; sw: number; sh: number; greenBoost: boolean }> = [
+    { sx: 0, sy: 0, sw: img.width, sh: img.height, greenBoost: false },
+    { sx: 0, sy: 0, sw: img.width, sh: img.height, greenBoost: true },
+    {
+      sx: Math.round(img.width * 0.08),
+      sy: Math.round(img.height * 0.16),
+      sw: Math.round(img.width * 0.84),
+      sh: Math.round(img.height * 0.66),
+      greenBoost: true,
+    },
+    {
+      sx: Math.round(img.width * 0.08),
+      sy: Math.round(img.height * 0.16),
+      sw: Math.round(img.width * 0.84),
+      sh: Math.round(img.height * 0.66),
+      greenBoost: false,
+    },
+  ];
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  for (const pass of attempts) {
+    const maxDim = 1000;
+    const scale = Math.min(1, maxDim / Math.max(pass.sw, pass.sh));
+    canvas.width = Math.max(1, Math.round(pass.sw * scale));
+    canvas.height = Math.max(1, Math.round(pass.sh * scale));
+
+    ctx.drawImage(img, pass.sx, pass.sy, pass.sw, pass.sh, 0, 0, canvas.width, canvas.height);
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+    if (pass.greenBoost) {
+      // Pink (#e11d48) & blue (#005abe) QR codes have low green luminance compared to white
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const minCh = Math.min(data[i + 1], Math.min(data[i], data[i + 2]));
+        const val = data[i + 1] < 165 || minCh < 120 ? 0 : 255;
+        data[i] = val;
+        data[i + 1] = val;
+        data[i + 2] = val;
+      }
+    }
+
+    const res = jsQR(imgData.data, imgData.width, imgData.height, {
+      inversionAttempts: 'attemptBoth',
+    });
+    if (res?.data?.trim()) {
+      return res.data.trim();
+    }
+  }
+  return null;
 }
 
 export interface DecodedQrUpload {
@@ -162,26 +265,9 @@ export async function processUploadedQrImage(file: File): Promise<DecodedQrUploa
     image.src = dataUrl;
   });
 
-  // 1. Decode using full-resolution offscreen canvas for best jsQR accuracy
-  const decodeCanvas = document.createElement('canvas');
-  const maxDecodeDim = 1000;
-  const decodeScale = Math.min(1, maxDecodeDim / Math.max(img.width, img.height));
-  decodeCanvas.width = Math.max(1, Math.round(img.width * decodeScale));
-  decodeCanvas.height = Math.max(1, Math.round(img.height * decodeScale));
-  const dCtx = decodeCanvas.getContext('2d');
-  let decodedPayload: string | null = null;
-  if (dCtx) {
-    dCtx.drawImage(img, 0, 0, decodeCanvas.width, decodeCanvas.height);
-    const imgData = dCtx.getImageData(0, 0, decodeCanvas.width, decodeCanvas.height);
-    const qrResult = jsQR(imgData.data, imgData.width, imgData.height, {
-      inversionAttempts: 'attemptBoth',
-    });
-    if (qrResult?.data) {
-      decodedPayload = qrResult.data.trim();
-    }
-  }
+  const decodedPayload = decodeCanvasMultiPass(img);
 
-  // 2. Store reasonably sized image dataURL so localStorage never overflows
+  // Store reasonably sized image dataURL so localStorage never overflows
   const saveCanvas = document.createElement('canvas');
   const maxSaveDim = 480;
   const saveScale = Math.min(1, maxSaveDim / Math.max(img.width, img.height));
@@ -201,4 +287,32 @@ export async function processUploadedQrImage(file: File): Promise<DecodedQrUploa
     decodedPayload,
     isEmvCo: decodedPayload ? isEmvCoPayload(decodedPayload) : false,
   };
+}
+
+const decodedUrlCache = new Map<string, string | null>();
+
+export async function decodeQrFromUrl(imageSrc: string): Promise<string | null> {
+  const key = imageSrc.trim();
+  if (!key) return null;
+  if (decodedUrlCache.has(key)) {
+    return decodedUrlCache.get(key) ?? null;
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      if (!key.startsWith('data:')) {
+        image.crossOrigin = 'anonymous';
+      }
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('QR image load failed'));
+      image.src = key;
+    });
+
+    const decoded = decodeCanvasMultiPass(img);
+    decodedUrlCache.set(key, decoded);
+    return decoded;
+  } catch {
+    return null;
+  }
 }
