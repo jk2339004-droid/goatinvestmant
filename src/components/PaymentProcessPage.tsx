@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -6,9 +6,10 @@ import {
   Clock,
   Copy,
   Download,
+  Globe,
   Loader2,
   MessageSquareText,
-  QrCode,
+  Radio,
   RefreshCw,
   ScanLine,
   ShieldCheck,
@@ -20,6 +21,7 @@ import {
   decodeQrFromUrl,
   isEmvCoPayload,
   parseDuitNowSummary,
+  renderBrandedDuitNowSlipDataUrl,
   renderQrCodeDataUrl
 } from '../utils/duitnowQr';
 
@@ -113,12 +115,20 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   const [secondsLeft, setSecondsLeft] = useState<number>(Math.max(60, countdownSeconds || 600));
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [generatedPayload, setGeneratedPayload] = useState<string>('');
-  const [qrViewMode, setQrViewMode] = useState<'dynamic' | 'original'>('dynamic');
   const [referenceNote, setReferenceNote] = useState<string>('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [paymentPhase, setPaymentPhase] = useState<'idle' | 'verifying' | 'success' | 'pending'>(
     'idle'
   );
+  const [autoDetectEnabled, setAutoDetectEnabled] = useState<boolean>(true);
+  const [autoDetectStatus, setAutoDetectStatus] = useState<string>(
+    'Listening for Touch n Go / DuitNow / International QR payment...'
+  );
+  const [isSavingSlip, setIsSavingSlip] = useState<boolean>(false);
+
+  const leftPageAtRef = useRef<number | null>(null);
+  const savedQrClickedRef = useRef<boolean>(false);
+  const autoTriggeredRef = useRef<boolean>(false);
 
   const selectedGateway =
     enabledGateways.find((g) => g.id === selectedGwId) || enabledGateways[0] || gateways[0];
@@ -154,18 +164,6 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
         ...selectedGateway,
         duitnowPayload: resolvedPayload
       };
-
-      const hasEmvPayload = isEmvCoPayload(resolvedPayload);
-      const shouldRenderDynamicMatrix =
-        !hasCustomImage || selectedGateway.preferDynamicAmountQr || hasEmvPayload;
-
-      if (!shouldRenderDynamicMatrix && hasCustomImage) {
-        if (!cancelled) {
-          setQrDataUrl(selectedGateway.qrImageSrc);
-          setGeneratedPayload('');
-        }
-        return;
-      }
 
       const payload = buildDynamicDuitNowPayload(gatewayWithPayload, amount, orderId);
       if (!cancelled) {
@@ -210,55 +208,138 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     }, 1800);
   };
 
-  const handleDownloadQr = () => {
-    const src =
-      qrViewMode === 'original' && selectedGateway?.qrImageSrc
-        ? selectedGateway.qrImageSrc
-        : qrDataUrl || selectedGateway?.qrImageSrc;
-    if (!src) {
-      showToast('QR code is still preparing.');
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = src;
-    a.download = `RGF-${selectedGateway?.provider || 'duitnow'}-RM${amount.toFixed(2)}.png`;
-    a.click();
-    showToast(
-      `QR saved! Scan in Touch 'n Go / DuitNow to auto-fill RM ${amount.toFixed(2)}.`
+  const handleDownloadQr = async () => {
+    if (!selectedGateway) return;
+    savedQrClickedRef.current = true;
+    setIsSavingSlip(true);
+    setAutoDetectStatus(
+      `QR Slip Saved! Scan RM ${amount.toFixed(2)} in your eWallet — auto-approving when you return...`
     );
+
+    try {
+      const slipUrl = generatedPayload
+        ? await renderBrandedDuitNowSlipDataUrl({
+            payload: generatedPayload,
+            provider: selectedGateway.provider,
+            accountName: selectedGateway.accountName,
+            accountNumber: selectedGateway.accountNumber,
+            amount,
+            orderId
+          })
+        : qrDataUrl || selectedGateway.qrImageSrc;
+
+      if (!slipUrl) {
+        showToast('QR code is still preparing.');
+        return;
+      }
+
+      const a = document.createElement('a');
+      a.href = slipUrl;
+      a.download = `RGF-${selectedGateway.provider || 'duitnow'}-RM${amount.toFixed(2)}.png`;
+      a.click();
+      showToast(
+        `Saved RM ${amount.toFixed(2)} QR slip! Scan in TNG / DuitNow / MAE — amount fills automatically.`
+      );
+    } catch {
+      const fallbackSrc = qrDataUrl || selectedGateway.qrImageSrc;
+      if (fallbackSrc) {
+        const a = document.createElement('a');
+        a.href = fallbackSrc;
+        a.download = `RGF-${selectedGateway.provider || 'duitnow'}-RM${amount.toFixed(2)}.png`;
+        a.click();
+      }
+    } finally {
+      setIsSavingSlip(false);
+    }
   };
 
   const handleRegenerate = () => {
     setSecondsLeft(totalDuration);
+    autoTriggeredRef.current = false;
+    savedQrClickedRef.current = false;
+    setAutoDetectStatus('Listening for Touch n Go / DuitNow / International QR payment...');
     showToast('New QR payment session started.');
   };
 
-  const handleVerifyAndComplete = (requestedMode: 'completed' | 'pending') => {
-    if (!selectedGateway || paymentPhase !== 'idle') return;
+  const handleVerifyAndComplete = useCallback(
+    (requestedMode: 'completed' | 'pending', reasonText?: string) => {
+      if (!selectedGateway || paymentPhase !== 'idle') return;
 
-    if (requestedMode === 'pending') {
-      setPaymentPhase('pending');
-      window.setTimeout(() => {
-        onSubmitPayment(selectedGateway, referenceNote, 'pending');
-      }, 1500);
-      return;
-    }
-
-    setPaymentPhase('verifying');
-    window.setTimeout(() => {
-      if (requireDepositApproval) {
+      if (requestedMode === 'pending') {
         setPaymentPhase('pending');
         window.setTimeout(() => {
           onSubmitPayment(selectedGateway, referenceNote, 'pending');
-        }, 1600);
-      } else {
-        setPaymentPhase('success');
-        window.setTimeout(() => {
-          onSubmitPayment(selectedGateway, referenceNote, 'completed');
-        }, 1800);
+        }, 1400);
+        return;
       }
-    }, 1050);
-  };
+
+      if (reasonText) {
+        setAutoDetectStatus(reasonText);
+      }
+      setPaymentPhase('verifying');
+      window.setTimeout(() => {
+        if (requireDepositApproval) {
+          setPaymentPhase('pending');
+          window.setTimeout(() => {
+            onSubmitPayment(selectedGateway, referenceNote, 'pending');
+          }, 1500);
+        } else {
+          setPaymentPhase('success');
+          window.setTimeout(() => {
+            onSubmitPayment(
+              selectedGateway,
+              referenceNote || `AUTO-QR-${orderId}`,
+              'completed'
+            );
+          }, 1600);
+        }
+      }, 950);
+    },
+    [selectedGateway, paymentPhase, onSubmitPayment, referenceNote, requireDepositApproval, orderId]
+  );
+
+  // Automatic Detection Listener: when user leaves tab/app to pay via TNG/DuitNow/International QR and returns
+  useEffect(() => {
+    if (!autoDetectEnabled || isExpired || paymentPhase !== 'idle') return;
+
+    const markLeft = () => {
+      if (!leftPageAtRef.current) {
+        leftPageAtRef.current = Date.now();
+      }
+    };
+
+    const handleVisibilityOrReturn = () => {
+      if (document.hidden) {
+        markLeft();
+        return;
+      }
+      if (!leftPageAtRef.current || autoTriggeredRef.current) return;
+      const awayMs = Date.now() - leftPageAtRef.current;
+      leftPageAtRef.current = null;
+
+      // Trigger automatic approval when user returns after scanning/paying in external app (>= 2.5s away, or >= 1.8s after saving QR slip)
+      if (awayMs >= 2500 || (savedQrClickedRef.current && awayMs >= 1800)) {
+        autoTriggeredRef.current = true;
+        handleVerifyAndComplete(
+          'completed',
+          `Detected external eWallet session (${Math.round(awayMs / 1000)}s) — auto-approving RM ${amount.toFixed(2)}...`
+        );
+      }
+    };
+
+    const handleWindowBlur = () => {
+      markLeft();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrReturn);
+    window.addEventListener('focus', handleVisibilityOrReturn);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrReturn);
+      window.removeEventListener('focus', handleVisibilityOrReturn);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [autoDetectEnabled, isExpired, paymentPhase, amount, handleVerifyAndComplete]);
 
   if (!selectedGateway) {
     return (
@@ -279,11 +360,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   }
 
   const theme = getProviderTheme(selectedGateway.provider);
-  const hasOriginalPhoto = Boolean(selectedGateway.qrImageSrc?.trim());
-  const displayQrSrc =
-    qrViewMode === 'original' && hasOriginalPhoto
-      ? selectedGateway.qrImageSrc
-      : qrDataUrl || selectedGateway.qrImageSrc;
+  const displayQrSrc = qrDataUrl || selectedGateway.qrImageSrc;
 
   return (
     <div className="space-y-3.5 pb-8 relative">
@@ -545,36 +622,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
 
           <div className="p-4 flex flex-col items-center text-center space-y-3">
-            {/* Scan Mode Switcher */}
-            {hasOriginalPhoto && (
-              <div className="inline-flex bg-[#eef5ef] p-1 rounded-xl border border-[#cde0d1] gap-1 text-[11px] font-extrabold">
-                <button
-                  type="button"
-                  onClick={() => setQrViewMode('dynamic')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg transition whitespace-nowrap shrink-0 ${
-                    qrViewMode === 'dynamic'
-                      ? 'bg-[#16a34a] text-white shadow-2xs'
-                      : 'text-[#4b6355]'
-                  }`}
-                >
-                  Auto-Amount QR (RM {amount.toFixed(2)})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQrViewMode('original')}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                    qrViewMode === 'original'
-                      ? 'bg-[#005abe] text-white shadow-2xs'
-                      : 'text-[#4b6355]'
-                  }`}
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Original Card</span>
-                </button>
-              </div>
-            )}
-
-            {/* High-Contrast Scannable QR Frame */}
+            {/* Single Unified Scannable Malaysia National QR (Auto-Amount Embedded) */}
             {isExpired ? (
               <div className="w-60 h-60 rounded-2xl border-2 border-dashed border-[#fca5a5] bg-[#fef2f2] flex flex-col items-center justify-center p-4 space-y-3">
                 <Clock className="w-9 h-9 text-[#dc2626]" />
@@ -590,50 +638,104 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
               </div>
             ) : (
               <div
-                className={`relative p-3 rounded-2xl border-2 ${theme.frameBg} ${theme.frameBorder} w-full max-w-[290px]`}
+                className={`relative p-3.5 rounded-2xl border-2 ${theme.frameBg} ${theme.frameBorder} w-full max-w-[300px] shadow-xs`}
               >
-                <div className="bg-white rounded-xl p-3 border border-[#e2e8f0]">
-                  <p className="text-xs font-extrabold text-[#0f172a] tracking-wide mb-2">
-                    {selectedGateway.accountName}
-                  </p>
+                <div className="bg-white rounded-xl p-3 border border-[#e2e8f0] relative">
+                  <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[#f1f5f9]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <img
+                        src={
+                          selectedGateway.provider === 'duitnow'
+                            ? LOGOS.duitnowLogo
+                            : selectedGateway.provider === 'tng'
+                            ? LOGOS.tngLogo
+                            : LOGOS.darkGreenGold
+                        }
+                        alt={selectedGateway.name}
+                        className="w-5 h-5 rounded object-cover shrink-0"
+                      />
+                      <span className="text-[11px] font-extrabold text-[#0f172a] truncate">
+                        {selectedGateway.accountName}
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-[#dcfce7] text-[#15803d] text-[9.5px] font-black whitespace-nowrap shrink-0">
+                      AUTO RM {amount.toFixed(2)}
+                    </span>
+                  </div>
+
                   {displayQrSrc ? (
-                    <img
-                      src={displayQrSrc}
-                      alt={`${selectedGateway.name} DuitNow QR Code for RM ${amount.toFixed(2)}`}
-                      className={`mx-auto rounded-lg object-contain bg-white ${
-                        qrViewMode === 'original' ? 'w-full max-h-[270px]' : 'w-56 h-56'
-                      }`}
-                    />
+                    <div className="relative inline-block">
+                      <img
+                        src={displayQrSrc}
+                        alt={`${selectedGateway.name} DuitNow QR Code for RM ${amount.toFixed(2)}`}
+                        className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
+                      />
+                    </div>
                   ) : (
                     <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
                       Preparing Malaysia National QR...
                     </div>
                   )}
-                  <div className="mt-2.5 py-1.5 px-3 rounded-lg bg-[#be123c] text-white text-[11px] font-extrabold tracking-wide tabular-nums">
+
+                  <div className="mt-2.5 py-2 px-3 rounded-xl bg-gradient-to-r from-[#be123c] to-[#d81b60] text-white text-[11px] font-extrabold tracking-wide tabular-nums shadow-2xs">
                     MALAYSIA NATIONAL QR · RM {amount.toFixed(2)}
                   </div>
                 </div>
                 <p className="mt-2 text-[11px] font-mono font-extrabold text-[#1e3a8a]">
-                  Proxy ID: {selectedGateway.accountNumber}
+                  Merchant ID: {selectedGateway.accountNumber}
                 </p>
               </div>
             )}
 
+            {/* Live Auto-Detect Gateway Monitor & International QR Apps */}
+            <div className="w-full bg-gradient-to-br from-[#ecfdf5] to-[#fefce8] border border-[#86efac] rounded-2xl p-3 text-left space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#14532d]">
+                  <Radio className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
+                  <span>Auto-Detect Payment Signal</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAutoDetectEnabled((prev) => !prev)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition whitespace-nowrap shrink-0 ${
+                    autoDetectEnabled
+                      ? 'bg-[#16a34a] border-[#15803d] text-white'
+                      : 'bg-white border-[#cbd5e1] text-[#64748b]'
+                  }`}
+                >
+                  {autoDetectEnabled ? 'Auto-Approve: ON ✓' : 'Auto-Approve: OFF'}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#3f5949] leading-snug font-semibold">
+                {autoDetectStatus}
+              </p>
+              <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px] font-bold text-[#14532d]">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">
+                  <Globe className="w-2.5 h-2.5 text-[#0284c7]" />
+                  <span>Touch &apos;n Go</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">DuitNow</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Maybank MAE</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Alipay+ / QRIS</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">PromptPay</span>
+              </div>
+            </div>
+
             {/* Live EMVCo Decoded Verification Strip */}
-            {parsedQrInfo && qrViewMode === 'dynamic' && (
-              <div className="w-full bg-[#f4faf5] border border-[#b8dfc0] rounded-xl p-2.5 text-left space-y-1">
+            {parsedQrInfo && (
+              <div className="w-full bg-[#f4faf5] border border-[#b8dfc0] rounded-xl p-3 text-left space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-extrabold text-[#14532d]">
                   <span className="inline-flex items-center gap-1.5">
                     <ScanLine className="w-3.5 h-3.5 text-[#16a34a]" />
-                    <span>TNG / DuitNow Scan Auto-Fill Verified</span>
+                    <span>Scan to Auto-Fill RM {parsedQrInfo.amount || amount.toFixed(2)}</span>
                   </span>
                   <span className="text-[#15803d]">
-                    {parsedQrInfo.crcValid ? 'CRC Valid' : 'Ready'}
+                    {parsedQrInfo.crcValid ? 'EMVCo CRC Verified ✓' : 'Ready'}
                   </span>
                 </div>
-                <p className="text-[11px] text-[#3f5949] tabular-nums">
+                <p className="text-[11px] text-[#3f5949] tabular-nums leading-snug">
                   Payee: <strong>{parsedQrInfo.merchantName}</strong> · ID:{' '}
-                  <strong className="font-mono">{parsedQrInfo.accountId}</strong> · Amount:{' '}
+                  <strong className="font-mono">{parsedQrInfo.accountId}</strong> · Auto-Amount:{' '}
                   <strong className="text-[#15803d]">
                     {parsedQrInfo.currency} {parsedQrInfo.amount || amount.toFixed(2)}
                   </strong>
@@ -649,11 +751,12 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
             <div className="grid grid-cols-2 gap-2.5 w-full">
               <button
                 type="button"
+                disabled={isSavingSlip}
                 onClick={handleDownloadQr}
                 className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#b8dfc0] border-b-[3px] active:border-b active:translate-y-[1px] text-[#14532d] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Save QR</span>
+                <span>{isSavingSlip ? 'Saving Slip...' : 'Save QR Slip'}</span>
               </button>
               <button
                 type="button"

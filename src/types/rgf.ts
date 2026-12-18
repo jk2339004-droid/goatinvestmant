@@ -22,6 +22,7 @@ export const LOGOS = {
   chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_12.12.30_PM_546dde1f.jpeg',
   withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
   rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
+  digitalFarmPanorama: '/assets/aistudio/Gemini_Generated_Image_2dbd4db03673c038_817bc6a6.jpeg',
 } as const;
 
 export const LOGO_OPTIONS: { label: string; src: string }[] = [
@@ -95,6 +96,11 @@ export interface SiteConfig {
   paymentCountdownSeconds: number;
   paymentNoticeText: string;
   withdrawalInstructions: string;
+  moderatorApplicationsEnabled?: boolean;
+  moderatorMinReferrals?: number;
+  moderatorMinInviteBalance?: number;
+  planCloseAutoReturnEnabled?: boolean;
+  planCloseReturnPercent?: number;
 }
 
 export interface InvestmentTier {
@@ -110,6 +116,7 @@ export interface InvestmentTier {
   taskReward: number;
   stockLabel: string;
   bonus?: string;
+  closeReturnBonus?: number;
   featured?: boolean;
   enabled: boolean;
   logoSrc: string;
@@ -136,12 +143,84 @@ export interface WorkRecord {
 
 export interface WalletTransaction {
   id: string;
-  type: 'Recharge' | 'Withdraw' | 'Task Reward' | 'Investment' | 'Admin Credit' | 'Admin Debit';
+  type:
+    | 'Recharge'
+    | 'Withdraw'
+    | 'Task Reward'
+    | 'Investment'
+    | 'Admin Credit'
+    | 'Admin Debit'
+    | 'Cash Code Bonus'
+    | 'Moderator Salary'
+    | 'Plan Close Return';
   amount: number;
   method: string;
   date: string;
   status?: 'Approved' | 'Pending' | 'Rejected';
   reference?: string;
+}
+
+export interface PlanUpgradeReturnRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  oldPlanId: string;
+  oldPlanName: string;
+  oldPlanAmount: number;
+  unclaimedProfit: number;
+  newPlanId: string;
+  newPlanName: string;
+  returnAmount: number;
+  status: 'auto-returned' | 'pending' | 'returned' | 'rejected';
+  mode: 'auto' | 'admin';
+  note?: string;
+  createdAt: string;
+  processedAt?: string;
+}
+
+export interface ModeratorApplication {
+  id: string;
+  userId: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  contactHandle: string;
+  targetRankId: string;
+  targetRankTitle: string;
+  validReferralsCount: number;
+  teamSizeCount: number;
+  experienceNote: string;
+  status: 'pending' | 'approved' | 'rejected' | 'revoked';
+  adminRemark?: string;
+  assignedSalary?: number;
+  appliedAt: string;
+  reviewedAt?: string;
+}
+
+export interface ManagementRankRule {
+  id: string;
+  rankNumber: number;
+  title: string;
+  teamSizeLabel: string;
+  requirementLabel: string;
+  ratePerPerson: number;
+  rateLabel: string;
+  maxSalaryLabel: string;
+  minValidReferrals: number;
+  logoSrc?: string;
+  enabled: boolean;
+}
+
+export interface CashCodeItem {
+  id: string;
+  code: string;
+  bonusAmount: number;
+  maxUses: number;
+  usedCount: number;
+  redeemedByUserIds: string[];
+  enabled: boolean;
+  note?: string;
+  createdAt: string;
 }
 
 export interface DepositWithdrawRequest {
@@ -184,6 +263,9 @@ export interface ManagedUser {
   avatarLogo?: string;
   referralCode?: string;
   boundAccounts?: BoundPaymentAccount[];
+  validReferralsCount?: number;
+  teamSizeCount?: number;
+  managementRole?: string | null;
 }
 
 export interface BoundPaymentAccount {
@@ -233,6 +315,9 @@ export const DEFAULT_MANAGED_USERS: ManagedUser[] = [
     fundPassword: '',
     avatarLogo: LOGOS.darkGreenGold,
     boundAccounts: [],
+    validReferralsCount: 0,
+    teamSizeCount: 0,
+    managementRole: null,
   }
 ];
 
@@ -341,6 +426,11 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   paymentNoticeText:
     'Scan the QR code with Touch n Go eWallet, DuitNow, MAE, CIMB, or Boost. Your selected RM deposit amount is embedded automatically upon scan.',
   withdrawalInstructions: DEFAULT_WITHDRAWAL_INSTRUCTIONS,
+  moderatorApplicationsEnabled: true,
+  moderatorMinReferrals: 15,
+  moderatorMinInviteBalance: 150,
+  planCloseAutoReturnEnabled: true,
+  planCloseReturnPercent: 100,
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [
@@ -601,6 +691,101 @@ export const DEFAULT_RANCH_TASKS: RanchTaskItem[] = [
     status: 'locked',
     imgSrc: LOGOS.sunsetBarnCrest,
     lockText: 'Unlocks after Health Log',
+    enabled: true,
+  },
+];
+
+export const DEFAULT_CASH_CODES: CashCodeItem[] = [
+  {
+    id: 'cash-welcome-10',
+    code: 'RGF-CASH10',
+    bonusAmount: 10,
+    maxUses: 50,
+    usedCount: 0,
+    redeemedByUserIds: [],
+    enabled: true,
+    note: 'Starter Royal Cash Code Bonus',
+    createdAt: 'Official',
+  },
+];
+
+export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
+  {
+    id: 'mod-intern',
+    rankNumber: 1,
+    title: 'Intern Partner (Online Moderator)',
+    teamSizeLabel: '1–100 members (Level 3 team)',
+    requirementLabel: 'Level 1 direct valid invites ≥ 15 members',
+    ratePerPerson: 6,
+    rateLabel: 'RM 6 / person (1–100)',
+    maxSalaryLabel: 'Up to RM 600 / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.goldLaurelBadge,
+    enabled: true,
+  },
+  {
+    id: 'mod-junior',
+    rankNumber: 2,
+    title: 'Junior Partner (Lead Moderator)',
+    teamSizeLabel: '101–300 members (Level 3 team)',
+    requirementLabel: 'Level 1–3 ≥ 100 · Intern Partners ≥ 3',
+    ratePerPerson: 7,
+    rateLabel: 'RM 7 / person (101–300)',
+    maxSalaryLabel: 'Up to RM 1,400 / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.emeraldCrown,
+    enabled: true,
+  },
+  {
+    id: 'mod-mid',
+    rankNumber: 3,
+    title: 'Mid-Level Partner',
+    teamSizeLabel: '301–800 members (Level 3 team)',
+    requirementLabel: 'Level 1–3 ≥ 300 · Junior Partners ≥ 3',
+    ratePerPerson: 8,
+    rateLabel: 'RM 8 / person (301–800)',
+    maxSalaryLabel: 'Up to RM 4,000 / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.royalBlueCrest,
+    enabled: true,
+  },
+  {
+    id: 'mod-senior',
+    rankNumber: 4,
+    title: 'Senior Partner',
+    teamSizeLabel: '801–2,000 members (Level 3 team)',
+    requirementLabel: 'Level 1–3 ≥ 800 · Mid-Level Partners ≥ 3',
+    ratePerPerson: 10,
+    rateLabel: 'RM 10 / person (801–2,000)',
+    maxSalaryLabel: 'Up to RM 12,000 / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.royalCrownCrest,
+    enabled: true,
+  },
+  {
+    id: 'mod-regional',
+    rankNumber: 5,
+    title: 'Regional Partner',
+    teamSizeLabel: '2,001–5,000 members (Level 3 team)',
+    requirementLabel: 'Level 1–3 ≥ 2,000 · Senior Partners ≥ 3',
+    ratePerPerson: 15,
+    rateLabel: 'RM 15 / person (2,001–5,000)',
+    maxSalaryLabel: 'Up to RM 45,000 / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.rubyRoyalCrest,
+    enabled: true,
+  },
+  {
+    id: 'mod-founding',
+    rankNumber: 6,
+    title: 'Founding Partner (Corporate Level)',
+    teamSizeLabel: '≥ 5,000 members (Level 3 team)',
+    requirementLabel: 'Regional Partners ≥ 5 · RGF Malaysia Branch Management',
+    ratePerPerson: 20,
+    rateLabel: 'Executive RGF Branch Salary & Benefits',
+    maxSalaryLabel: 'RM 100,000+ / month',
+    minValidReferrals: 15,
+    logoSrc: LOGOS.darkGreenGold,
     enabled: true,
   },
 ];

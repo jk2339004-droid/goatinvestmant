@@ -261,32 +261,63 @@ export const QuickActionIcon: React.FC<{
   switch (type) {
     case 'checkin':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 64 64" className="w-16 h-16 drop-shadow-xs">
           <defs>
-            <linearGradient id="qiBg1" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id="qiLuckBg" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#fef9c3" />
-              <stop offset="100%" stopColor="#dcfce7" />
+              <stop offset="55%" stopColor="#dcfce7" />
+              <stop offset="100%" stopColor="#bbf7d0" />
             </linearGradient>
-            <linearGradient id="qiSun" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#fde047" />
-              <stop offset="100%" stopColor="#f59e0b" />
+            <linearGradient id="qiLuckGold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#fef08a" />
+              <stop offset="50%" stopColor="#facc15" />
+              <stop offset="100%" stopColor="#ca8a04" />
+            </linearGradient>
+            <linearGradient id="qiLuckGreen" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#22c55e" />
+              <stop offset="100%" stopColor="#14532d" />
             </linearGradient>
           </defs>
-          <rect x="2" y="2" width="52" height="52" rx="16" fill="url(#qiBg1)" stroke="#bbf7d0" strokeWidth="1.5" />
-          {/* Rising 2D Sun */}
-          <g className="animate-float-gentle">
-            <circle cx="20" cy="21" r="9.5" fill="url(#qiSun)" stroke="#d97706" strokeWidth="1.4" />
-            <path d="M20 7 V10 M9 13 L11.5 15.5 M31 13 L28.5 15.5 M6 21 H9" stroke="#f59e0b" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Rounded Emerald-Gold Card Backdrop */}
+          <rect x="3" y="3" width="58" height="58" rx="18" fill="url(#qiLuckBg)" stroke="#86efac" strokeWidth="1.8" />
+
+          {/* Slowly Spinning Lucky Wheel Rim */}
+          <g className="animate-magic-rays-spin" style={{ transformOrigin: '28px 30px' }}>
+            <circle cx="28" cy="30" r="17" fill="#ffffff" stroke="#14532d" strokeWidth="2.2" />
+            <path d="M28 13 A17 17 0 0 1 45 30 L28 30 Z" fill="#fef08a" />
+            <path d="M45 30 A17 17 0 0 1 28 47 L28 30 Z" fill="#4ade80" />
+            <path d="M28 47 A17 17 0 0 1 11 30 L28 30 Z" fill="#fde047" />
+            <path d="M11 30 A17 17 0 0 1 28 13 L28 30 Z" fill="#16a34a" />
+            <circle cx="28" cy="30" r="17" fill="none" stroke="#ca8a04" strokeWidth="2" />
           </g>
-          {/* Green meadow hill */}
-          <path d="M5 35 Q28 28 51 35 L51 48 Q51 51 48 51 H8 Q5 51 5 48 Z" fill="#4ade80" />
-          <path d="M5 39 Q28 34 51 39 L51 48 Q51 51 48 51 H8 Q5 51 5 48 Z" fill="#22c55e" />
-          {/* 2D Calendar Card */}
-          <rect x="23" y="21" width="23" height="23" rx="5" fill="#ffffff" stroke="#15803d" strokeWidth="1.8" />
-          <rect x="23" y="21" width="23" height="7" rx="4" fill="#16a34a" />
-          <circle cx="29" cy="24.5" r="1.2" fill="#dcfce7" />
-          <circle cx="40" cy="24.5" r="1.2" fill="#dcfce7" />
-          <path d="M29 35 L33 39 L40.5 31" stroke="#16a34a" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Center Wheel Hub Coin */}
+          <circle cx="28" cy="30" r="7.5" fill="url(#qiLuckGold)" stroke="#78350f" strokeWidth="1.8" />
+          <text
+            x="28"
+            y="33"
+            textAnchor="middle"
+            fontSize="7.5"
+            fontWeight="900"
+            fill="#78350f"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
+          >
+            RM
+          </text>
+
+          {/* Lucky Wheel Pointer Top */}
+          <polygon points="28,17 24.5,10.5 31.5,10.5" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.2" strokeLinejoin="round" />
+
+          {/* Foreground Job Briefcase / Position Rank Tag (Bottom-Right) */}
+          <g className="animate-float-gentle">
+            <rect x="34" y="34" width="23" height="19" rx="5" fill="url(#qiLuckGreen)" stroke="#052e16" strokeWidth="1.8" />
+            <path d="M41 34 V31.5 C41 30.2 42 29.5 43.5 29.5 H47.5 C49 29.5 50 30.2 50 31.5 V34" fill="none" stroke="#ca8a04" strokeWidth="2" />
+            <rect x="34.5" y="40.5" width="22" height="3.2" fill="#facc15" />
+            <circle cx="45.5" cy="42" r="2.2" fill="#78350f" />
+          </g>
+
+          {/* Crisp Four-Point Star Accent */}
+          <path d="M48 15 L49.5 11 L51 15 L55 16.5 L51 18 L49.5 22 L48 18 L44 16.5 Z" fill="#facc15" stroke="#92400e" strokeWidth="0.9" />
         </svg>
       );
     case 'event':
@@ -996,4 +1027,508 @@ export const DailyTaskGoatMedallion2D: React.FC<{ active: boolean }> = ({ active
     </g>
   </svg>
 );
+
+export const CashMoneyLogo2D: React.FC<{
+  size?: 'sm' | 'lg';
+  className?: string;
+}> = ({ size = 'sm', className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const dims = size === 'lg' ? 'w-32 h-28' : 'w-16 h-16';
+  return (
+    <svg
+      viewBox="0 0 140 120"
+      className={`${dims} ${className} drop-shadow-sm select-none`}
+      aria-label="RGF Cash Code Money Logo"
+    >
+      <defs>
+        <linearGradient id={`${uid}-billBack`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#16a34a" />
+          <stop offset="100%" stopColor="#0f5132" />
+        </linearGradient>
+        <linearGradient id={`${uid}-billFront`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4ade80" />
+          <stop offset="55%" stopColor="#22c55e" />
+          <stop offset="100%" stopColor="#15803d" />
+        </linearGradient>
+        <linearGradient id={`${uid}-goldCoin`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fef08a" />
+          <stop offset="48%" stopColor="#facc15" />
+          <stop offset="100%" stopColor="#ca8a04" />
+        </linearGradient>
+        <linearGradient id={`${uid}-band`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fde047" />
+          <stop offset="100%" stopColor="#d97706" />
+        </linearGradient>
+      </defs>
+
+      {/* Subtle Soft Mint Backing Halo */}
+      <ellipse cx="70" cy="64" rx="54" ry="44" fill="#dcfce7" opacity="0.85" />
+
+      {/* Back Banknote (Tilted Left) */}
+      <g transform="translate(16, 26) rotate(-11 45 28)">
+        <rect
+          x="0"
+          y="0"
+          width="92"
+          height="52"
+          rx="8"
+          fill={`url(#${uid}-billBack)`}
+          stroke="#052e16"
+          strokeWidth="2.2"
+        />
+        <rect
+          x="6"
+          y="6"
+          width="80"
+          height="40"
+          rx="5"
+          fill="none"
+          stroke="#bbf7d0"
+          strokeWidth="1.2"
+          strokeDasharray="3 2"
+        />
+        <text
+          x="14"
+          y="22"
+          fontSize="11"
+          fontWeight="900"
+          fill="#fef08a"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          RM
+        </text>
+      </g>
+
+      {/* Middle Banknote (Tilted Right) */}
+      <g transform="translate(30, 22) rotate(8 45 28)">
+        <rect
+          x="0"
+          y="0"
+          width="92"
+          height="52"
+          rx="8"
+          fill="#15803d"
+          stroke="#052e16"
+          strokeWidth="2.2"
+        />
+        <rect
+          x="6"
+          y="6"
+          width="80"
+          height="40"
+          rx="5"
+          fill="none"
+          stroke="#86efac"
+          strokeWidth="1.2"
+        />
+      </g>
+
+      {/* Main Crisp Foreground Banknote Stack */}
+      <g className="animate-float-gentle">
+        <rect
+          x="22"
+          y="33"
+          width="96"
+          height="54"
+          rx="9"
+          fill={`url(#${uid}-billFront)`}
+          stroke="#052e16"
+          strokeWidth="2.4"
+        />
+        {/* Filigree inner note border */}
+        <rect
+          x="28"
+          y="39"
+          width="84"
+          height="42"
+          rx="6"
+          fill="#f0fdf4"
+          fillOpacity="0.16"
+          stroke="#dcfce7"
+          strokeWidth="1.4"
+        />
+        {/* Gold Currency Strap Around Stack */}
+        <rect
+          x="61"
+          y="32"
+          width="18"
+          height="56"
+          rx="3"
+          fill={`url(#${uid}-band)`}
+          stroke="#78350f"
+          strokeWidth="1.8"
+        />
+        {/* Corner Note Denominations */}
+        <text
+          x="33"
+          y="51"
+          fontSize="10.5"
+          fontWeight="900"
+          fill="#ffffff"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          RM
+        </text>
+        <text
+          x="93"
+          y="75"
+          fontSize="10.5"
+          fontWeight="900"
+          fill="#ffffff"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          CASH
+        </text>
+
+        {/* Central Gleaming RM Gold Medallion Coin */}
+        <circle
+          cx="70"
+          cy="60"
+          r="21"
+          fill={`url(#${uid}-goldCoin)`}
+          stroke="#78350f"
+          strokeWidth="2.3"
+        />
+        <circle
+          cx="70"
+          cy="60"
+          r="16.5"
+          fill="none"
+          stroke="#fef9c3"
+          strokeWidth="1.4"
+          strokeDasharray="2.5 2"
+        />
+        <text
+          x="70"
+          y="64.5"
+          textAnchor="middle"
+          fontSize="14.5"
+          fontWeight="900"
+          fill="#78350f"
+          letterSpacing="-0.5"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          RM
+        </text>
+
+        {/* Mini Royal Crown Emblem Perched on Coin Top */}
+        <path
+          d="M61 40 L63.5 33 L70 37.5 L76.5 33 L79 40 Z"
+          fill="#fde047"
+          stroke="#92400e"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+      </g>
+
+      {/* Secondary Mint Coin Accent Right */}
+      <g transform="translate(106, 78)">
+        <circle cx="0" cy="0" r="11" fill={`url(#${uid}-goldCoin)`} stroke="#78350f" strokeWidth="1.8" />
+        <text
+          x="0"
+          y="3.5"
+          textAnchor="middle"
+          fontSize="9.5"
+          fontWeight="900"
+          fill="#78350f"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          $
+        </text>
+      </g>
+
+      {/* Subtle Crisp Four-Point Star Accents (Vector Geometry) */}
+      <path d="M18 32 L20 26 L22 32 L28 34 L22 36 L20 42 L18 36 L12 34 Z" fill="#facc15" stroke="#92400e" strokeWidth="0.9" />
+      <path d="M122 24 L123.5 19.5 L125 24 L129.5 25.5 L125 27 L123.5 31.5 L122 27 L117.5 25.5 Z" fill="#facc15" stroke="#92400e" strokeWidth="0.9" />
+    </svg>
+  );
+};
+
+export const MagicGiftBox2D: React.FC<{
+  state?: 'sealed' | 'typing' | 'opened';
+  bonusAmount?: number;
+  className?: string;
+}> = ({ state = 'sealed', bonusAmount, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const isOpened = state === 'opened';
+  const isTyping = state === 'typing';
+
+  return (
+    <svg
+      viewBox="0 0 180 150"
+      className={`w-44 h-36 select-none drop-shadow-md ${className}`}
+      aria-label="Magic Cash Gift Box"
+    >
+      <defs>
+        <linearGradient id={`${uid}-boxBody`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#16a34a" />
+          <stop offset="55%" stopColor="#15803d" />
+          <stop offset="100%" stopColor="#0f5132" />
+        </linearGradient>
+        <linearGradient id={`${uid}-boxLid`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#22c55e" />
+          <stop offset="100%" stopColor="#15803d" />
+        </linearGradient>
+        <linearGradient id={`${uid}-ribbon`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fef08a" />
+          <stop offset="45%" stopColor="#facc15" />
+          <stop offset="100%" stopColor="#ca8a04" />
+        </linearGradient>
+        <linearGradient id={`${uid}-bill`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#86efac" />
+          <stop offset="50%" stopColor="#22c55e" />
+          <stop offset="100%" stopColor="#15803d" />
+        </linearGradient>
+        <radialGradient id={`${uid}-vaultGlow`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#fef08a" stopOpacity="0.6" />
+          <stop offset="65%" stopColor="#facc15" stopOpacity="0.16" />
+          <stop offset="100%" stopColor="#facc15" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      {/* Subtle Warm Sunburst Rays Behind Gift Chest */}
+      <g
+        transform="translate(90, 74)"
+        opacity={isOpened ? 0.92 : isTyping ? 0.65 : 0.4}
+      >
+        <circle cx="0" cy="0" r="64" fill={`url(#${uid}-vaultGlow)`} />
+        <g className="animate-magic-rays-spin">
+          {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((deg) => (
+            <polygon
+              key={deg}
+              points="0,0 -6,-62 6,-62"
+              fill="#fef08a"
+              opacity="0.14"
+              transform={`rotate(${deg})`}
+            />
+          ))}
+        </g>
+      </g>
+
+      {/* Ground Shadow */}
+      <ellipse cx="90" cy="136" rx="54" ry="7.5" fill="#052e16" opacity="0.45" />
+
+      {/* Main Gift Chest Container */}
+      <g className={state === 'sealed' ? 'animate-magic-gift-rock' : ''} style={{ transformOrigin: '90px 104px' }}>
+        {/* Inner Dark Chest Opening Cavity (visible when typing or opened) */}
+        {(isTyping || isOpened) && (
+          <path
+            d="M44 74 L136 74 L132 62 L48 62 Z"
+            fill="#451a03"
+            stroke="#ca8a04"
+            strokeWidth="1.5"
+          />
+        )}
+
+        {/* Erupting Magic Banknotes & RM Coins Inside Gift Box */}
+        {isTyping && (
+          <g className="animate-float-gentle">
+            <rect
+              x="66"
+              y="48"
+              width="48"
+              height="28"
+              rx="4"
+              fill={`url(#${uid}-bill)`}
+              stroke="#052e16"
+              strokeWidth="1.6"
+              transform="rotate(-8 90 62)"
+            />
+            <circle cx="92" cy="54" r="12" fill={`url(#${uid}-ribbon)`} stroke="#78350f" strokeWidth="1.8" />
+            <text
+              x="92"
+              y="58"
+              textAnchor="middle"
+              fontSize="9.5"
+              fontWeight="900"
+              fill="#78350f"
+              fontFamily="ui-sans-serif, system-ui, sans-serif"
+            >
+              RM
+            </text>
+          </g>
+        )}
+
+        {isOpened && (
+          <g>
+            {/* Fanned Rising Banknotes */}
+            <g transform="translate(46, 32) rotate(-18 24 16)">
+              <rect x="0" y="0" width="54" height="30" rx="4" fill={`url(#${uid}-bill)`} stroke="#052e16" strokeWidth="1.8" />
+              <text x="9" y="19" fontSize="9.5" fontWeight="900" fill="#fef08a" fontFamily="ui-sans-serif, system-ui, sans-serif">
+                RM
+              </text>
+            </g>
+            <g transform="translate(82, 28) rotate(16 24 16)">
+              <rect x="0" y="0" width="54" height="30" rx="4" fill={`url(#${uid}-bill)`} stroke="#052e16" strokeWidth="1.8" />
+              <text x="27" y="19" fontSize="9" fontWeight="900" fill="#ffffff" fontFamily="ui-sans-serif, system-ui, sans-serif">
+                CASH
+              </text>
+            </g>
+
+            {/* Center Reward Medallion Coin */}
+            <g className="animate-float-gentle">
+              <circle cx="90" cy="43" r="22" fill={`url(#${uid}-ribbon)`} stroke="#78350f" strokeWidth="2.4" />
+              <circle cx="90" cy="43" r="17.5" fill="none" stroke="#fef9c3" strokeWidth="1.3" strokeDasharray="2.5 2" />
+              <text
+                x="90"
+                y={bonusAmount ? '41' : '47'}
+                textAnchor="middle"
+                fontSize={bonusAmount ? '10' : '14'}
+                fontWeight="900"
+                fill="#78350f"
+                fontFamily="ui-sans-serif, system-ui, sans-serif"
+              >
+                {bonusAmount ? `+RM` : 'RM'}
+              </text>
+              {bonusAmount !== undefined && (
+                <text
+                  x="90"
+                  y="52"
+                  textAnchor="middle"
+                  fontSize="11.5"
+                  fontWeight="900"
+                  fill="#052e16"
+                  fontFamily="ui-sans-serif, system-ui, sans-serif"
+                >
+                  {bonusAmount % 1 === 0 ? bonusAmount.toFixed(0) : bonusAmount.toFixed(2)}
+                </text>
+              )}
+            </g>
+
+            {/* Floating Mini Coins */}
+            <g className="animate-magic-coin-rise">
+              <circle cx="48" cy="24" r="7.5" fill={`url(#${uid}-ribbon)`} stroke="#78350f" strokeWidth="1.4" />
+              <text x="48" y="27" textAnchor="middle" fontSize="7.5" fontWeight="900" fill="#78350f">
+                $
+              </text>
+              <circle cx="134" cy="26" r="8" fill={`url(#${uid}-ribbon)`} stroke="#78350f" strokeWidth="1.4" />
+              <text x="134" y="29" textAnchor="middle" fontSize="7.5" fontWeight="900" fill="#78350f">
+                $
+              </text>
+            </g>
+          </g>
+        )}
+
+        {/* Gift Box Lower Body */}
+        <rect
+          x="42"
+          y="72"
+          width="96"
+          height="62"
+          rx="10"
+          fill={`url(#${uid}-boxBody)`}
+          stroke="#052e16"
+          strokeWidth="2.4"
+        />
+        {/* Inner decorative box panel highlight */}
+        <rect
+          x="48"
+          y="78"
+          width="84"
+          height="50"
+          rx="7"
+          fill="none"
+          stroke="#86efac"
+          strokeOpacity="0.3"
+          strokeWidth="1.2"
+        />
+
+        {/* Vertical Gold Ribbon on Box Body */}
+        <rect
+          x="80"
+          y="71"
+          width="20"
+          height="64"
+          fill={`url(#${uid}-ribbon)`}
+          stroke="#78350f"
+          strokeWidth="1.9"
+        />
+        {/* Horizontal Gold Ribbon on Box Body */}
+        <rect
+          x="41"
+          y="96"
+          width="98"
+          height="14"
+          fill={`url(#${uid}-ribbon)`}
+          stroke="#78350f"
+          strokeWidth="1.7"
+        />
+
+        {/* Center Royal Seal Clasp */}
+        <circle cx="90" cy="103" r="13.5" fill="#14532d" stroke="#fde047" strokeWidth="2.2" />
+        <path
+          d="M83 106 L85.5 98.5 L90 102.5 L94.5 98.5 L97 106 Z"
+          fill="#fde047"
+          stroke="#78350f"
+          strokeWidth="1"
+          strokeLinejoin="round"
+        />
+
+        {/* Gift Box Lid (Tilts up when typing or pops open when claimed) */}
+        <g
+          transform={
+            isOpened
+              ? 'translate(-12, -28) rotate(-22 40 68)'
+              : isTyping
+              ? 'translate(-4, -9) rotate(-9 40 68)'
+              : 'translate(0, 0)'
+          }
+          style={{ transition: 'transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)' }}
+        >
+          {/* Lid Base */}
+          <rect
+            x="34"
+            y="54"
+            width="112"
+            height="22"
+            rx="7"
+            fill={`url(#${uid}-boxLid)`}
+            stroke="#052e16"
+            strokeWidth="2.4"
+          />
+          {/* Ribbon Across Lid */}
+          <rect
+            x="80"
+            y="53.5"
+            width="20"
+            height="23"
+            rx="2"
+            fill={`url(#${uid}-ribbon)`}
+            stroke="#78350f"
+            strokeWidth="1.9"
+          />
+          {/* Sculpted Big Golden Gift Bow */}
+          <path
+            d="M90 54 C74 36 52 40 60 54 Z"
+            fill={`url(#${uid}-ribbon)`}
+            stroke="#78350f"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M90 54 C106 36 128 40 120 54 Z"
+            fill={`url(#${uid}-ribbon)`}
+            stroke="#78350f"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="90"
+            cy="52"
+            r="7.5"
+            fill="#fde047"
+            stroke="#78350f"
+            strokeWidth="2"
+          />
+        </g>
+      </g>
+
+      {/* Crisp Geometric Magic Star Accents */}
+      <path d="M24 44 L26.5 36 L29 44 L37 46.5 L29 49 L26.5 57 L24 49 L16 46.5 Z" fill="#fef08a" stroke="#92400e" strokeWidth="1" />
+      <path d="M153 34 L155 27 L157 34 L164 36 L157 38 L155 45 L153 38 L146 36 Z" fill="#facc15" stroke="#92400e" strokeWidth="1" />
+      <path d="M148 92 L149.5 87 L151 92 L156 93.5 L151 95 L149.5 100 L148 95 L143 93.5 Z" fill="#fef08a" stroke="#92400e" strokeWidth="0.9" />
+    </svg>
+  );
+};
+
 

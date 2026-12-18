@@ -1,0 +1,1780 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Briefcase,
+  Award,
+  BookOpen,
+  Sparkles,
+  CheckCircle2,
+  ChevronRight,
+  Lock,
+  Clock,
+  ShieldCheck,
+  Users,
+  ArrowUpRight,
+  UserCheck,
+  Copy,
+  Send,
+  AlertCircle,
+  Gift,
+  Calendar
+} from 'lucide-react';
+import {
+  InvestmentTier,
+  ManagedUser,
+  ManagementRankRule,
+  ModeratorApplication,
+  SiteConfig,
+  UserProfile,
+  WalletTransaction,
+  LOGOS
+} from '../types/rgf';
+import { PromotionProgressCard } from './PromotionProgressCard';
+import { ManagementRankInsignia, getRankTeamGoal } from './RankInsigniaBadge';
+
+interface DailyLuckJobModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  siteConfig: SiteConfig;
+  userProfile: UserProfile;
+  activePlan: InvestmentTier | null;
+  tiers: InvestmentTier[];
+  managedUsers: ManagedUser[];
+  managementRanks: ManagementRankRule[];
+  moderatorApplications: ModeratorApplication[];
+  hasDeposited: boolean;
+  walletBalance: number;
+  livestockValue: number;
+  totalEarnings: number;
+  transactions: WalletTransaction[];
+  checkedInToday: boolean;
+  checkInStreak: number;
+  lastLuckBonus: number | null;
+  onSpinDailyLuck: (prizeAmount: number) => void;
+  onSelectTierAction: (tier: InvestmentTier) => void;
+  onOpenDeposit: (presetAmount?: number) => void;
+  onOpenRanch: () => void;
+  onSubmitModeratorApplication: (input: {
+    targetRankId: string;
+    targetRankTitle: string;
+    contactHandle: string;
+    experienceNote: string;
+  }) => boolean;
+  onShowToast: (msg: string) => void;
+}
+
+type ModalTab = 'position' | 'jobs' | 'story';
+type JobSubTab = 'farm' | 'moderator';
+
+interface DaySpinTier {
+  day: number;
+  multiplier: number;
+  isMilestone: boolean;
+  milestoneLabel?: string;
+  minPrize: number;
+  wheelSegments: number[];
+}
+
+function getDayBonusCalculation(day: number, baseCheckInBonus: number): DaySpinTier {
+  const safeBase = Math.max(1, Number(baseCheckInBonus) || 2.5);
+  let multiplier = Number((1 + (day - 1) * 0.05).toFixed(2));
+  let isMilestone = false;
+  let milestoneLabel: string | undefined;
+
+  if (day === 7) {
+    multiplier = 1.5;
+    isMilestone = true;
+    milestoneLabel = 'Week 1';
+  } else if (day === 14) {
+    multiplier = 2.0;
+    isMilestone = true;
+    milestoneLabel = 'Week 2';
+  } else if (day === 21) {
+    multiplier = 2.5;
+    isMilestone = true;
+    milestoneLabel = 'Week 3';
+  } else if (day === 30) {
+    multiplier = 4.0;
+    isMilestone = true;
+    milestoneLabel = 'Day 30 Jackpot';
+  }
+
+  const minPrize = Number((safeBase * multiplier).toFixed(2));
+  const factors = [1.0, 1.25, 1.5, 2.0, 2.5, 3.5];
+  const wheelSegments = factors.map((f) => Number((minPrize * f).toFixed(2)));
+  return { day, multiplier, isMilestone, milestoneLabel, minPrize, wheelSegments };
+}
+
+export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
+  isOpen,
+  onClose,
+  siteConfig,
+  userProfile,
+  activePlan,
+  tiers,
+  managedUsers,
+  managementRanks,
+  moderatorApplications,
+  hasDeposited,
+  walletBalance,
+  totalEarnings,
+  transactions,
+  checkedInToday,
+  checkInStreak,
+  lastLuckBonus,
+  onSpinDailyLuck,
+  onSelectTierAction,
+  onOpenDeposit,
+  onOpenRanch,
+  onSubmitModeratorApplication,
+  onShowToast
+}) => {
+  const [activeTab, setActiveTab] = useState<ModalTab>('position');
+  const [jobSubTab, setJobSubTab] = useState<JobSubTab>('moderator');
+  const [showMemberList, setShowMemberList] = useState<boolean>(false);
+  const [isSpinning, setIsSpinning] = useState<boolean>(false);
+  const [wheelAngle, setWheelAngle] = useState<number>(0);
+  const [showSpinPopup, setShowSpinPopup] = useState<boolean>(false);
+  const [spinPopupWonAmount, setSpinPopupWonAmount] = useState<number | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
+
+  const completedCycleDays = useMemo(() => {
+    if (checkInStreak <= 0) return 0;
+    return checkedInToday ? ((checkInStreak - 1) % 30) + 1 : checkInStreak % 30;
+  }, [checkInStreak, checkedInToday]);
+
+  const currentCycleDay = useMemo(() => {
+    if (checkedInToday) return Math.max(1, completedCycleDays);
+    return Math.min(30, completedCycleDays + 1);
+  }, [checkedInToday, completedCycleDays]);
+
+  const thirtyDaySchedule = useMemo(
+    () =>
+      Array.from({ length: 30 }, (_, idx) =>
+        getDayBonusCalculation(idx + 1, siteConfig.dailyCheckInBonus)
+      ),
+    [siteConfig.dailyCheckInBonus]
+  );
+
+  const todayCalculation = useMemo(
+    () =>
+      thirtyDaySchedule[currentCycleDay - 1] ||
+      getDayBonusCalculation(currentCycleDay, siteConfig.dailyCheckInBonus),
+    [thirtyDaySchedule, currentCycleDay, siteConfig.dailyCheckInBonus]
+  );
+
+  const thirtyDayMinTotal = useMemo(
+    () => Number(thirtyDaySchedule.reduce((sum, item) => sum + item.minPrize, 0).toFixed(2)),
+    [thirtyDaySchedule]
+  );
+
+  // Automatically open the 30-Day Daily Bonus Spin Notification Popup when Daily Try Luck + Job opens
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setShowSpinPopup(true);
+      setSpinPopupWonAmount(checkedInToday ? (lastLuckBonus ?? todayCalculation.minPrize) : null);
+    }
+    if (!isOpen) {
+      setShowSpinPopup(false);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, checkedInToday, lastLuckBonus, todayCalculation.minPrize]);
+
+  // Moderator application form state
+  const enabledRanks = useMemo(
+    () => managementRanks.filter((r) => r.enabled),
+    [managementRanks]
+  );
+  const [selectedRankId, setSelectedRankId] = useState<string>(
+    () => enabledRanks[0]?.id || 'mod-intern'
+  );
+  const [contactHandle, setContactHandle] = useState<string>(
+    () => userProfile.phone || ''
+  );
+  const [experienceNote, setExperienceNote] = useState<string>('');
+
+  const currentManagedUser = useMemo(
+    () => managedUsers.find((u) => u.id === userProfile.memberId) || null,
+    [managedUsers, userProfile.memberId]
+  );
+
+  const validReferrals = currentManagedUser?.validReferralsCount ?? 0;
+  const teamSizeCount = currentManagedUser?.teamSizeCount ?? validReferrals;
+  const minRequiredReferrals = siteConfig.moderatorMinReferrals ?? 15;
+  const minInviteBalance = siteConfig.moderatorMinInviteBalance ?? 150;
+  const applicationsOpen = siteConfig.moderatorApplicationsEnabled !== false;
+  const isEligibleForModerator = validReferrals >= minRequiredReferrals;
+
+  const userModeratorApps = useMemo(
+    () =>
+      moderatorApplications.filter((a) => a.userId === userProfile.memberId),
+    [moderatorApplications, userProfile.memberId]
+  );
+  const latestModeratorApp = userModeratorApps[0] || null;
+  const hasPendingApp = latestModeratorApp?.status === 'pending';
+  const isApprovedModerator =
+    Boolean(currentManagedUser?.managementRole) ||
+    latestModeratorApp?.status === 'approved';
+
+  const userLevelCode =
+    activePlan?.levelCode || (hasDeposited ? 'Member' : 'Intern Applicant');
+  const userPositionTitle = activePlan
+    ? `RGF ${activePlan.levelCode || 'Staff'} · ${activePlan.name}`
+    : hasDeposited
+    ? 'RGF Verified Member (Select Position)'
+    : 'RS New Employee · Intern Applicant';
+
+  const dailySalary = activePlan
+    ? Number((activePlan.maxRounds * activePlan.taskReward).toFixed(2))
+    : 0;
+
+  const totalWithdrawnAmount = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.type === 'Withdraw' && t.status !== 'Rejected')
+        .reduce((sum, t) => sum + t.amount, 0),
+    [transactions]
+  );
+
+  // Dynamic level distribution across managedUsers + current user
+  const levelBreakdown = useMemo(() => {
+    const keys = ['Intern', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6–R9'];
+    const counts: Record<string, number> = {
+      Intern: 0,
+      R1: 0,
+      R2: 0,
+      R3: 0,
+      R4: 0,
+      R5: 0,
+      'R6–R9': 0
+    };
+
+    const tierById = new Map(tiers.map((t) => [t.id, t]));
+    managedUsers.forEach((u) => {
+      const plan = u.activePlanId ? tierById.get(u.activePlanId) : null;
+      const code = plan?.levelCode || 'Intern';
+      if (code === 'Intern' || code === 'intern') {
+        counts.Intern += 1;
+      } else if (code in counts) {
+        counts[code] += 1;
+      } else if (code.startsWith('R') || code.startsWith('G')) {
+        counts['R6–R9'] += 1;
+      } else {
+        counts.Intern += 1;
+      }
+    });
+
+    return keys.map((key) => ({
+      code: key,
+      count: counts[key] || 0,
+      isCurrent:
+        activePlan?.levelCode === key ||
+        (key === 'R6–R9' &&
+          Boolean(activePlan?.levelCode) &&
+          ['R6', 'R7', 'R8', 'R9', 'G1', 'G2', 'G3'].includes(activePlan!.levelCode!))
+    }));
+  }, [managedUsers, tiers, activePlan]);
+
+  const enabledTiers = useMemo(() => tiers.filter((t) => t.enabled), [tiers]);
+
+  if (!isOpen) return null;
+
+  const canTryLuckNow =
+    !siteConfig.requirePlanForTasks || (hasDeposited && activePlan !== null);
+
+  const handleTryYourLuck = () => {
+    if (isSpinning || checkedInToday) return;
+    if (!canTryLuckNow) return;
+
+    setIsSpinning(true);
+    const segments = todayCalculation.wheelSegments;
+    const chosenIndex = Math.floor(Math.random() * segments.length);
+    const chosenPrize = Number((segments[chosenIndex] || todayCalculation.minPrize).toFixed(2));
+
+    const desiredMod = (360 - (chosenIndex * 60 + 30)) % 360;
+    const currentMod = ((wheelAngle % 360) + 360) % 360;
+    const deltaMod = (desiredMod - currentMod + 360) % 360;
+    const targetAngle = wheelAngle + 1440 + deltaMod;
+    setWheelAngle(targetAngle);
+
+    window.setTimeout(() => {
+      setIsSpinning(false);
+      setSpinPopupWonAmount(chosenPrize);
+      onSpinDailyLuck(chosenPrize);
+    }, 1850);
+  };
+
+  const handleApplyModeratorSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetRank =
+      enabledRanks.find((r) => r.id === selectedRankId) || enabledRanks[0];
+    if (!targetRank) return;
+    const ok = onSubmitModeratorApplication({
+      targetRankId: targetRank.id,
+      targetRankTitle: targetRank.title,
+      contactHandle: contactHandle.trim(),
+      experienceNote: experienceNote.trim()
+    });
+    if (ok) {
+      setExperienceNote('');
+    }
+  };
+
+  const referralPct = Math.min(
+    100,
+    Math.round((validReferrals / Math.max(1, minRequiredReferrals)) * 100)
+  );
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white w-full sm:max-w-[460px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] animate-pop-in">
+        {/* Top Modal Header */}
+        <div className="px-4 py-3.5 bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] text-white flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={LOGOS.darkGreenGold}
+              alt="RGF Royal Goat Farm"
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-full object-cover border border-amber-300 shrink-0"
+            />
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold leading-tight truncate">
+                Daily Try Luck + Job
+              </h3>
+              <p className="text-[11px] text-emerald-100/90 truncate">
+                My Position · Job &amp; Moderator Career · Story
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Daily Try Luck + Job modal"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0 transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* 3 Option Tabs Switcher inside Box */}
+        <div className="px-3.5 pt-3 pb-2 bg-[#f7f9f5] border-b border-[#e4ece6] shrink-0">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-[#e5efe7] rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('position')}
+              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+                activeTab === 'position'
+                  ? 'bg-white text-[#14532d] shadow-xs'
+                  : 'text-[#4b6355] hover:text-[#132a1c]'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5 shrink-0" />
+              <span>1. My Position</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('jobs')}
+              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+                activeTab === 'jobs'
+                  ? 'bg-white text-[#14532d] shadow-xs'
+                  : 'text-[#4b6355] hover:text-[#132a1c]'
+              }`}
+            >
+              <Briefcase className="w-3.5 h-3.5 shrink-0" />
+              <span>2. Job Position</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('story')}
+              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+                activeTab === 'story'
+                  ? 'bg-white text-[#14532d] shadow-xs'
+                  : 'text-[#4b6355] hover:text-[#132a1c]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>3. Story &amp; Job</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#f7f9f5]">
+          {/* ==================== TAB 1: MY POSITION DETAILS + DAILY TRY LUCK ==================== */}
+          {activeTab === 'position' && (
+            <div className="space-y-3.5">
+              {/* Page 1 Visual Banner (Above Page Content) */}
+              <div className="relative rounded-2xl overflow-hidden border border-[#166534]/40 shadow-sm h-28 bg-[#0f3d21]">
+                <img
+                  src={LOGOS.emeraldMeadowCrest}
+                  alt="RGF Position & Career Telemetry Banner"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover opacity-55"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/90 via-[#14532d]/75 to-transparent" />
+                <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-3 text-white">
+                  <div className="min-w-0 space-y-1">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[10px] font-black">
+                      MY POSITION HUB
+                    </span>
+                    <h4 className="text-sm font-extrabold leading-tight truncate">
+                      {userPositionTitle}
+                    </h4>
+                    <p className="text-[11px] text-emerald-100/90 tabular-nums truncate">
+                      Daily Salary: RM {dailySalary.toFixed(2)}/day · Invites: {validReferrals}/{minRequiredReferrals}
+                    </p>
+                  </div>
+                  <img
+                    src={userProfile.avatarLogo || LOGOS.darkGreenGold}
+                    alt="User Badge"
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-full object-cover border-2 border-[#facc15] shrink-0 shadow-md"
+                  />
+                </div>
+              </div>
+
+              {/* Current Position & Employee Level Overview */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3 shadow-2xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#5c7264]">Current Position</p>
+                    <h4 className="text-[14px] font-extrabold text-[#132a1c] leading-snug">
+                      {userPositionTitle}
+                    </h4>
+                    <p className="text-[11px] text-[#4b6355] mt-0.5 tabular-nums">
+                      ID: {userProfile.memberId} · Total People: <strong>{managedUsers.length}</strong>
+                    </p>
+                    {currentManagedUser?.managementRole && (
+                      <p className="text-[11px] font-extrabold text-[#b45309] mt-1 inline-flex items-center gap-1">
+                        <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>Official Role: {currentManagedUser.managementRole}</span>
+                      </p>
+                    )}
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#14532d] text-[#fef08a] text-[11px] font-extrabold whitespace-nowrap shrink-0">
+                    {userLevelCode}
+                  </span>
+                </div>
+
+                {/* Live Promotion Progress Card (Matches Story job description + 3-level A/B/C medallions + X/15 progress) */}
+                <PromotionProgressCard
+                  ranks={managementRanks}
+                  currentRoleTitle={currentManagedUser?.managementRole}
+                  validReferrals={validReferrals}
+                  teamSizeCount={teamSizeCount}
+                  minDirectRequired={minRequiredReferrals}
+                  minInviteBalance={minInviteBalance}
+                  hasApprovedModerator={isApprovedModerator}
+                  hasPendingApplication={hasPendingApp}
+                  onOpenStory={() => setActiveTab('story')}
+                  onOpenApplyModerator={(targetRankId) => {
+                    if (targetRankId) setSelectedRankId(targetRankId);
+                    setActiveTab('jobs');
+                    setJobSubTab('moderator');
+                  }}
+                />
+
+                {/* All Career Levels Breakdown (Intern, R1..R5, R6-R9) */}
+                <div className="pt-2 border-t border-[#e4ece6]">
+                  <div className="flex items-center justify-between text-[11px] mb-2">
+                    <span className="font-bold text-[#3f5949]">Staff Levels Directory</span>
+                    <span className="text-[#5c7264] tabular-nums">{enabledTiers.length} Job Tiers</span>
+                  </div>
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 text-center">
+                    {levelBreakdown.map((lvl) => (
+                      <div
+                        key={lvl.code}
+                        className={`rounded-xl py-1.5 px-1 border transition ${
+                          lvl.isCurrent
+                            ? 'bg-[#dcfce7] border-[#16a34a] text-[#14532d]'
+                            : 'bg-[#f7f9f5] border-[#dce6de] text-[#3f5949]'
+                        }`}
+                      >
+                        <span className="text-[10.5px] font-extrabold block leading-tight">
+                          {lvl.code}
+                        </span>
+                        <span className="text-[11px] font-extrabold tabular-nums block mt-0.5">
+                          {lvl.count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Class 1 Split-Tone Summary Card */}
+              <div className="relative overflow-hidden rounded-2xl border border-[#cde0d1] bg-white shadow-2xs">
+                <div
+                  className="absolute inset-y-0 left-0 w-[52%] bg-[#eaf3ec] pointer-events-none"
+                  style={{ clipPath: 'polygon(0 0, 100% 0, 82% 100%, 0% 100%)' }}
+                />
+                <div className="relative p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-[#132a1c]">Class 1</h4>
+                      <p className="text-[10.5px] text-[#5c7264]">
+                        Position Salary Cap:{' '}
+                        <strong className="text-[#14532d] tabular-nums">
+                          RM {dailySalary.toFixed(2)}/day
+                        </strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMemberList((prev) => !prev)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-[#cde0d1] hover:bg-[#edf6ef] text-[11px] font-extrabold text-[#14532d] inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-2xs transition"
+                    >
+                      <span>{showMemberList ? 'Hide Members' : 'Member List'}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          showMemberList ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-y-3 gap-x-4 text-center pt-1 tabular-nums">
+                    <div>
+                      <strong className="text-lg font-extrabold text-[#132a1c] block leading-tight">
+                        {managedUsers.length}
+                      </strong>
+                      <span className="text-[11px] font-semibold text-[#5c7264]">Total People</span>
+                    </div>
+                    <div>
+                      <strong className="text-lg font-extrabold text-[#15803d] block leading-tight">
+                        RM {totalEarnings.toFixed(2)}
+                      </strong>
+                      <span className="text-[11px] font-semibold text-[#5c7264]">Total Revenue</span>
+                    </div>
+                    <div>
+                      <strong className="text-lg font-extrabold text-[#132a1c] block leading-tight">
+                        RM {totalWithdrawnAmount.toFixed(2)}
+                      </strong>
+                      <span className="text-[11px] font-semibold text-[#5c7264]">Withdrawal Amount</span>
+                    </div>
+                    <div>
+                      <strong className="text-lg font-extrabold text-[#14532d] block leading-tight">
+                        RM {walletBalance.toFixed(2)}
+                      </strong>
+                      <span className="text-[11px] font-semibold text-[#5c7264]">Wallet Balance</span>
+                    </div>
+                  </div>
+
+                  {showMemberList && (
+                    <div className="pt-2.5 border-t border-[#dce6de] space-y-1.5">
+                      <p className="text-[11px] font-extrabold text-[#14532d] flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Active Staff &amp; Herd Members ({managedUsers.length})</span>
+                      </p>
+                      <div className="divide-y divide-[#e4ece6] bg-white/95 border border-[#dce6de] rounded-xl px-3 max-h-36 overflow-y-auto">
+                        {managedUsers.map((member) => {
+                          const mPlan = member.activePlanId
+                            ? tiers.find((t) => t.id === member.activePlanId)
+                            : null;
+                          return (
+                            <div
+                              key={member.id}
+                              className="py-2 flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-[#132a1c] block truncate">
+                                  {member.fullName} ({member.id})
+                                </span>
+                                <span className="text-[10px] text-[#5c7264]">
+                                  Position: {mPlan?.levelCode || 'Intern'} · Herd RM{' '}
+                                  {member.walletBalance.toFixed(2)}
+                                </span>
+                              </div>
+                              <span className="font-extrabold text-[#15803d] tabular-nums whitespace-nowrap shrink-0">
+                                RM {member.totalEarnings.toFixed(2)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Interactive 30-Day Daily Try Luck Spin Summary Card */}
+              <div className="rounded-2xl border-2 border-[#eab308]/75 bg-gradient-to-br from-[#fffef5] to-[#fef3c7] p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <span className="text-[11px] font-extrabold text-[#92400e] block">
+                      30-Day Daily Bonus Spin · Day {currentCycleDay} / 30
+                    </span>
+                    <p className="text-xs font-extrabold text-[#132a1c]">
+                      {checkedInToday
+                        ? `Day ${currentCycleDay} Spin Claimed (+RM ${(lastLuckBonus ?? todayCalculation.minPrize).toFixed(2)})`
+                        : `Day ${currentCycleDay} Pool: RM ${todayCalculation.wheelSegments[0].toFixed(2)} – RM ${todayCalculation.wheelSegments[5].toFixed(2)}`}
+                    </p>
+                    <p className="text-[10.5px] text-[#78350f]">
+                      30-Day Cycle Guaranteed Min: <strong>RM {thirtyDayMinTotal.toFixed(2)}</strong> · Auto-calculated by day.
+                    </p>
+                  </div>
+
+                  {/* Mini Rotating Lucky Wheel Visual */}
+                  <button
+                    type="button"
+                    onClick={() => setShowSpinPopup(true)}
+                    aria-label="Open 30-Day Spin Wheel"
+                    className="relative w-16 h-16 shrink-0 flex items-center justify-center group"
+                  >
+                    <svg
+                      viewBox="0 0 80 80"
+                      className="w-16 h-16 drop-shadow-xs group-hover:scale-105 transition-transform"
+                      style={{
+                        transform: `rotate(${wheelAngle}deg)`,
+                        transition: 'transform 1.85s cubic-bezier(0.16, 1, 0.3, 1)'
+                      }}
+                    >
+                      <circle cx="40" cy="40" r="36" fill="#ffffff" stroke="#ca8a04" strokeWidth="3" />
+                      <path d="M40 4 A36 36 0 0 1 76 40 L40 40 Z" fill="#fef08a" />
+                      <path d="M76 40 A36 36 0 0 1 40 76 L40 40 Z" fill="#22c55e" />
+                      <path d="M40 76 A36 36 0 0 1 4 40 L40 40 Z" fill="#facc15" />
+                      <path d="M4 40 A36 36 0 0 1 40 4 L40 40 Z" fill="#15803d" />
+                      <circle cx="40" cy="40" r="11" fill="#14532d" stroke="#fde047" strokeWidth="2.5" />
+                      <text
+                        x="40"
+                        y="43.5"
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="900"
+                        fill="#fef08a"
+                      >
+                        30D
+                      </text>
+                    </svg>
+                    <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[9px] border-t-[#dc2626] absolute -top-1 left-1/2 -translate-x-1/2" />
+                  </button>
+                </div>
+
+                {/* Full 30-Day Progress Grid (Day 1 - Day 30) */}
+                <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
+                  {thirtyDaySchedule.map((item) => {
+                    const isDone = item.day <= completedCycleDays;
+                    const isTodayTarget = !checkedInToday && item.day === currentCycleDay;
+                    return (
+                      <div
+                        key={item.day}
+                        className={`py-1 px-0.5 rounded-lg border font-bold tabular-nums leading-tight ${
+                          isDone
+                            ? 'bg-[#16a34a] border-[#15803d] text-white'
+                            : isTodayTarget
+                            ? 'bg-[#fef08a] border-[#d97706] text-[#78350f] ring-1 ring-[#f59e0b]'
+                            : item.isMilestone
+                            ? 'bg-[#fffbeb] border-[#f59e0b] text-[#92400e]'
+                            : 'bg-white border-[#fde68a] text-[#92400e]'
+                        }`}
+                      >
+                        <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
+                        <span className="block text-[8.5px] opacity-90">RM{item.minPrize.toFixed(0)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSpinPopup(true)}
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[3px] border-[#052e16] active:border-b active:translate-y-[1px] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
+                    <span>
+                      {checkedInToday
+                        ? `View 30-Day Spin Wheel (Day ${currentCycleDay}/30 Done ✓)`
+                        : `Open Day ${currentCycleDay}/30 Bonus Spin Wheel`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 2: JOB POSITION DETAILS + ONLINE MODERATOR APPLY ==================== */}
+          {activeTab === 'jobs' && (
+            <div className="space-y-3">
+              {/* Page 2 Visual Banner (Above Job Position Content) */}
+              <div className="relative rounded-2xl overflow-hidden border border-[#eab308]/50 shadow-sm h-28 bg-[#0f3d21]">
+                <img
+                  src={LOGOS.goatFarmWide}
+                  alt="RGF Job Positions & Partner Ranks Banner"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover opacity-55"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/90 via-[#14532d]/75 to-transparent" />
+                <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-3 text-white">
+                  <div className="min-w-0 space-y-1">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[10px] font-black">
+                      JOB POSITIONS &amp; RANKS
+                    </span>
+                    <h4 className="text-sm font-extrabold leading-tight truncate">
+                      Herd Levels &amp; Online Moderator Career
+                    </h4>
+                    <p className="text-[11px] text-emerald-100/90 tabular-nums truncate">
+                      Complete milestones to auto-unlock rank application &amp; RM 600–RM 100k+/mo
+                    </p>
+                  </div>
+                  <div className="w-12 h-12 rounded-2xl bg-white/15 border border-[#facc15]/60 flex items-center justify-center shrink-0">
+                    <Briefcase className="w-6 h-6 text-[#fef08a]" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Sub-Category Switcher inside Job Position (Online Moderator First, Farm Job Levels Second) */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#e5efe7] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setJobSubTab('moderator')}
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap shrink-0 transition ${
+                    jobSubTab === 'moderator'
+                      ? 'bg-[#14532d] text-[#fef08a] shadow-xs'
+                      : 'text-[#14532d] hover:bg-white/60'
+                  }`}
+                >
+                  Online Moderator ({minRequiredReferrals}+ Ref)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJobSubTab('farm')}
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap shrink-0 transition ${
+                    jobSubTab === 'farm'
+                      ? 'bg-white text-[#14532d] shadow-xs'
+                      : 'text-[#4b6355] hover:text-[#132a1c]'
+                  }`}
+                >
+                  Farm Job Levels ({enabledTiers.length})
+                </button>
+              </div>
+
+              {jobSubTab === 'farm' && (
+                <>
+                  {/* Highlight Recruitment Banner to Online Moderator Job */}
+                  <div className="rounded-2xl bg-gradient-to-r from-[#0f3f22] via-[#14532d] to-[#166534] border-2 border-[#eab308]/60 p-3.5 text-white flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[#fef08a]">
+                        RGF Online Moderator Recruitment
+                      </p>
+                      <p className="text-[11px] text-emerald-100/90 mt-0.5 leading-snug">
+                        Invite {minRequiredReferrals}+ valid RM {minInviteBalance}+ members to apply for monthly Moderator salary (RM 600 – RM 100,000+).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setJobSubTab('moderator')}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#facc15] hover:bg-[#fde047] text-[#451a03] text-[11px] font-extrabold whitespace-nowrap shrink-0 transition"
+                    >
+                      Apply Now
+                    </button>
+                  </div>
+
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-extrabold text-[#132a1c]">
+                        All RGF Farm Job Positions ({enabledTiers.length} Levels)
+                      </h4>
+                      <p className="text-[11px] text-[#5c7264] mt-0.5">
+                        Activate free Intern training or upgrade to higher daily salary.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenRanch();
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#edf6ef] border border-[#cde0d1] text-[11px] font-extrabold text-[#14532d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <span>Ranch</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {enabledTiers.map((tier) => {
+                      const isCurrent = activePlan?.id === tier.id;
+                      const isIntern = tier.minAmount === 0;
+                      const dailyPay = Number((tier.maxRounds * tier.taskReward).toFixed(2));
+                      const canAfford = walletBalance >= tier.minAmount;
+
+                      return (
+                        <div
+                          key={tier.id}
+                          className={`rounded-2xl border p-3.5 transition ${
+                            isCurrent
+                              ? 'bg-[#edf8ef] border-[#16a34a] shadow-xs'
+                              : 'bg-white border-[#cde0d1]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={tier.logoSrc}
+                                alt={tier.name}
+                                referrerPolicy="no-referrer"
+                                className="w-11 h-11 rounded-xl object-cover border border-[#cde0d1] shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="px-1.5 py-0.5 rounded bg-[#14532d] text-white text-[10px] font-extrabold">
+                                    {tier.levelCode || tier.id.toUpperCase()}
+                                  </span>
+                                  <h5 className="text-xs font-extrabold text-[#132a1c] truncate">
+                                    {tier.name}
+                                  </h5>
+                                </div>
+                                <p className="text-[10.5px] text-[#5c7264] mt-0.5 truncate">
+                                  {tier.stockLabel} · {tier.durationDays}d contract
+                                </p>
+                              </div>
+                            </div>
+
+                            {isCurrent ? (
+                              <span className="text-[11px] font-extrabold text-[#15803d] inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Current</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  if (!canAfford && !isIntern) {
+                                    onOpenDeposit(tier.minAmount);
+                                  } else {
+                                    onSelectTierAction(tier);
+                                  }
+                                }}
+                                className={`min-h-[36px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0 transition ${
+                                  isIntern || canAfford
+                                    ? 'bg-[#16a34a] hover:bg-[#15803d] text-white'
+                                    : 'bg-[#edf6ef] hover:bg-[#dcfce7] text-[#14532d] border border-[#cde0d1]'
+                                }`}
+                              >
+                                {isIntern
+                                  ? 'Join Free'
+                                  : canAfford
+                                  ? 'Select Level'
+                                  : `Deposit RM ${tier.minAmount.toLocaleString()}`}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-4 gap-2 mt-3 pt-2.5 border-t border-[#e4ece6] text-center text-[10.5px] tabular-nums">
+                            <div>
+                              <span className="text-[#5c7264] block">Position Fee</span>
+                              <strong className="text-[#132a1c]">
+                                {isIntern ? 'Free' : `RM ${tier.minAmount.toLocaleString()}`}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[#5c7264] block">Daily Tasks</span>
+                              <strong className="text-[#132a1c]">{tier.maxRounds}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[#5c7264] block">Per Task</span>
+                              <strong className="text-[#132a1c]">RM {tier.taskReward.toFixed(2)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[#5c7264] block">Daily Salary</span>
+                              <strong className="text-[#15803d]">RM {dailyPay.toLocaleString()}</strong>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* ==================== ONLINE MODERATOR & MANAGEMENT PARTNER CAREERS ==================== */}
+              {jobSubTab === 'moderator' && (
+                <div className="space-y-3.5">
+                  {/* Hero Qualification & Progress Card */}
+                  <div className="rounded-2xl bg-gradient-to-br from-[#0d3b20] via-[#14532d] to-[#166534] border-2 border-[#eab308]/60 p-4 text-white space-y-3 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#fef08a] block">
+                          RGF · Royal Goat Farm Management Career
+                        </span>
+                        <h4 className="text-sm font-extrabold leading-snug mt-0.5">
+                          Online Moderator &amp; Partner Job
+                        </h4>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap shrink-0 ${
+                          isApprovedModerator
+                            ? 'bg-[#facc15] text-[#451a03]'
+                            : isEligibleForModerator
+                            ? 'bg-[#dcfce7] text-[#14532d]'
+                            : 'bg-white/15 text-white'
+                        }`}
+                      >
+                        {isApprovedModerator
+                          ? 'Active Moderator ✓'
+                          : isEligibleForModerator
+                          ? 'Eligible ✓'
+                          : `${validReferrals}/${minRequiredReferrals} Referrals`}
+                      </span>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] tabular-nums">
+                        <span>
+                          Tier-1 Valid Referrals (Balance ≥ RM {minInviteBalance})
+                        </span>
+                        <strong className="text-[#fef08a]">
+                          {validReferrals} / {minRequiredReferrals}
+                        </strong>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-black/30 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#facc15] to-[#4ade80] transition-all duration-300"
+                          style={{ width: `${referralPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10.5px] text-emerald-100/90 tabular-nums">
+                        <span>Level 1–3 Team Size: <strong>{teamSizeCount}</strong> members</span>
+                        <span>Eval 1st · Payout 15th</span>
+                      </div>
+                    </div>
+
+                    {/* Invite Code Copy Bar */}
+                    <div className="bg-black/25 border border-white/15 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] text-emerald-100/80 block">
+                          Your Official Referral Invite Code
+                        </span>
+                        <span className="font-mono text-xs font-extrabold text-[#fef08a]">
+                          {siteConfig.referralCode}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(siteConfig.referralCode).catch(() => {});
+                          onShowToast(`Copied referral code ${siteConfig.referralCode}!`);
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#facc15] hover:bg-[#fde047] text-[#451a03] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Code</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Interactive Promotion Progress Tracker inside Online Moderator Hub */}
+                  <PromotionProgressCard
+                    ranks={managementRanks}
+                    currentRoleTitle={currentManagedUser?.managementRole}
+                    validReferrals={validReferrals}
+                    teamSizeCount={teamSizeCount}
+                    minDirectRequired={minRequiredReferrals}
+                    minInviteBalance={minInviteBalance}
+                    hasApprovedModerator={isApprovedModerator}
+                    hasPendingApplication={hasPendingApp}
+                    onOpenStory={() => setActiveTab('story')}
+                    onOpenApplyModerator={(targetRankId) => {
+                      if (targetRankId) setSelectedRankId(targetRankId);
+                      const formEl = document.getElementById('rgf-moderator-apply-form');
+                      formEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                  />
+
+                  {/* Application Status Banner if user already applied or appointed */}
+                  {latestModeratorApp && (
+                    <div
+                      className={`rounded-2xl border p-3.5 text-xs space-y-1 ${
+                        latestModeratorApp.status === 'approved'
+                          ? 'bg-[#dcfce7] border-[#4ade80] text-[#14532d]'
+                          : latestModeratorApp.status === 'pending'
+                          ? 'bg-[#fffbeb] border-[#fcd34d] text-[#92400e]'
+                          : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="font-extrabold">
+                          {latestModeratorApp.status === 'approved'
+                            ? `Approved: ${latestModeratorApp.targetRankTitle}`
+                            : latestModeratorApp.status === 'pending'
+                            ? `Application Under Admin Review (${latestModeratorApp.targetRankTitle})`
+                            : `Application ${latestModeratorApp.status.toUpperCase()}`}
+                        </strong>
+                        <span className="text-[10.5px] font-semibold">
+                          {latestModeratorApp.appliedAt}
+                        </span>
+                      </div>
+                      {latestModeratorApp.adminRemark && (
+                        <p className="text-[11px] leading-snug">
+                          Admin Note: {latestModeratorApp.adminRemark}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* AUTO-UNLOCK GATE: Apply Form ONLY appears automatically once promotion tasks are completed! */}
+                  {!applicationsOpen ? (
+                    <div className="bg-[#fef2f2] border border-[#fecaca] rounded-2xl p-4 text-xs font-bold text-[#991b1b] flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Online Moderator applications are currently paused by RGF Admin.</span>
+                    </div>
+                  ) : isApprovedModerator ? (
+                    <div className="rounded-2xl bg-gradient-to-r from-[#14532d] to-[#15803d] border-2 border-[#facc15] p-4 text-white space-y-1.5 shadow-sm">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-5 h-5 text-[#fef08a] shrink-0" />
+                        <h5 className="text-xs font-extrabold text-[#fef08a]">
+                          Active RGF Rank: {currentManagedUser?.managementRole || latestModeratorApp?.targetRankTitle}
+                        </h5>
+                      </div>
+                      <p className="text-[11px] text-emerald-100/90 leading-snug">
+                        Your Online Moderator position is active. Continue growing your A/B/C team to unlock higher monthly partner salary tiers!
+                      </p>
+                    </div>
+                  ) : isEligibleForModerator ? (
+                    <form
+                      id="rgf-moderator-apply-form"
+                      onSubmit={handleApplyModeratorSubmit}
+                      className="bg-white border-2 border-[#16a34a] rounded-2xl p-4 space-y-3 shadow-md animate-pop-in"
+                    >
+                      <div className="rounded-xl bg-[#dcfce7] border border-[#86efac] px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CheckCircle2 className="w-4 h-4 text-[#15803d] shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-extrabold text-[#14532d] truncate">
+                              Tasks Completed — Apply Form Auto-Unlocked!
+                            </p>
+                            <p className="text-[10px] text-[#166534] tabular-nums">
+                              Verified {validReferrals}/{minRequiredReferrals} invites · Team {teamSizeCount} members
+                            </p>
+                          </div>
+                        </div>
+                        <Sparkles className="w-4 h-4 text-[#ca8a04] shrink-0" />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 border-b border-[#e4ece6] pb-2">
+                        <div>
+                          <h5 className="text-xs font-extrabold text-[#14532d]">
+                            Apply for RGF Online Moderator Position
+                          </h5>
+                          <p className="text-[10.5px] text-[#5c7264]">
+                            Select an unlocked rank below and submit for Admin approval
+                          </p>
+                        </div>
+                        <UserCheck className="w-4 h-4 text-[#ca8a04] shrink-0" />
+                      </div>
+
+                      <div className="space-y-2.5 text-xs">
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">
+                            Select Unlocked Target Position
+                          </label>
+                          <select
+                            value={selectedRankId}
+                            onChange={(e) => setSelectedRankId(e.target.value)}
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold text-[#132a1c] outline-none focus:border-[#16a34a]"
+                          >
+                            {enabledRanks.map((rank) => {
+                              const directNeed =
+                                rank.rankNumber === 1
+                                  ? minRequiredReferrals
+                                  : rank.minValidReferrals || minRequiredReferrals;
+                              const teamNeed = getRankTeamGoal(rank.rankNumber);
+                              const rankUnlocked =
+                                validReferrals >= directNeed && teamSizeCount >= teamNeed;
+                              return (
+                                <option key={rank.id} value={rank.id} disabled={!rankUnlocked}>
+                                  #{rank.rankNumber} · {rank.title} ({rank.maxSalaryLabel})
+                                  {rankUnlocked ? ' — UNLOCKED ✓' : ` — Need ${teamNeed} Team`}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">
+                            WhatsApp / Telegram Handle
+                          </label>
+                          <input
+                            type="text"
+                            value={contactHandle}
+                            onChange={(e) => setContactHandle(e.target.value)}
+                            placeholder="+60 1X-XXXX XXXX or @telegram_username"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-semibold outline-none focus:border-[#16a34a]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="font-bold text-[#3f5949] block mb-1">
+                            Team Growth Plan / Moderation Experience
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={experienceNote}
+                            onChange={(e) => setExperienceNote(e.target.value)}
+                            placeholder="Describe your team support & daily online availability..."
+                            className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] outline-none focus:border-[#16a34a]"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={hasPendingApp}
+                        className="w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] disabled:from-[#dce6de] disabled:to-[#dce6de] disabled:text-[#5c7264] border-b-[3px] border-[#052e16] disabled:border-[#c3d3c6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                      >
+                        <Send className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {hasPendingApp
+                            ? 'Application Submitted · Awaiting Admin'
+                            : 'Submit Online Moderator Application'}
+                        </span>
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="bg-white border border-dashed border-[#cbd5e1] rounded-2xl p-4 space-y-2.5 text-center">
+                      <div className="w-10 h-10 rounded-full bg-[#fef3c7] border border-[#fde68a] text-[#b45309] mx-auto flex items-center justify-center">
+                        <Lock className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h5 className="text-xs font-extrabold text-[#132a1c]">
+                          Apply Form Unlocks Automatically After Tasks Complete
+                        </h5>
+                        <p className="text-[11px] text-[#5c7264] leading-relaxed">
+                          Complete <strong>{minRequiredReferrals} valid Tier-1 invites</strong> (each with RM {minInviteBalance}+ balance). As soon as your count hits{' '}
+                          <strong className="text-[#14532d] tabular-nums">{minRequiredReferrals}/{minRequiredReferrals}</strong>, the Apply form opens here automatically.
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#f7f9f5] border border-[#dce6de] text-[11px] font-extrabold text-[#14532d] tabular-nums">
+                        <span>Current Progress:</span>
+                        <span>{validReferrals} / {minRequiredReferrals} Completed</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* RGF Management Position Ladder with Custom Crest Logos & Rank Insignia */}
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3">
+                    <div className="border-b border-[#e4ece6] pb-2">
+                      <h5 className="text-xs font-extrabold text-[#14532d]">
+                        RGF Partner Ranks &amp; Insignia Guide ({enabledRanks.length} Levels)
+                      </h5>
+                      <p className="text-[11px] text-[#5c7264] mt-0.5">
+                        Each rank crest unlocks automatically when its invite &amp; team tasks are met · Eval 1st · Payout 15th.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {enabledRanks.map((rank) => {
+                        const directNeed =
+                          rank.rankNumber === 1
+                            ? minRequiredReferrals
+                            : rank.minValidReferrals || minRequiredReferrals;
+                        const teamNeed = getRankTeamGoal(rank.rankNumber);
+                        const rankDirectDone = validReferrals >= directNeed;
+                        const rankTeamDone = teamNeed === 0 ? true : teamSizeCount >= teamNeed;
+                        const rankUnlocked = rankDirectDone && rankTeamDone;
+                        const rankProgressPct =
+                          teamNeed === 0
+                            ? Math.min(100, Math.round((validReferrals / Math.max(1, directNeed)) * 100))
+                            : Math.min(
+                                100,
+                                Math.round(
+                                  ((Math.min(1, validReferrals / Math.max(1, directNeed)) +
+                                    Math.min(1, teamSizeCount / Math.max(1, teamNeed))) /
+                                    2) *
+                                    100
+                                )
+                              );
+                        const formattedRankNum =
+                          rank.rankNumber < 10 ? `0${rank.rankNumber}` : `${rank.rankNumber}`;
+
+                        return (
+                          <div
+                            key={rank.id}
+                            className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                              rankUnlocked
+                                ? 'bg-[#f0fdf4] border-[#16a34a] shadow-xs'
+                                : 'bg-[#f7f9f5] border-[#dce6de]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-start gap-3 min-w-0">
+                                <div className="relative shrink-0">
+                                  {rank.logoSrc ? (
+                                    <div className="relative w-12 h-12 rounded-2xl p-[2px] bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d] shadow-xs">
+                                      <img
+                                        src={rank.logoSrc}
+                                        alt={rank.title}
+                                        referrerPolicy="no-referrer"
+                                        className={`w-full h-full rounded-[13px] object-cover ${
+                                          rankUnlocked ? '' : 'opacity-85'
+                                        }`}
+                                      />
+                                      <div className="absolute -bottom-1.5 -right-1.5 scale-[0.55] origin-bottom-right">
+                                        <ManagementRankInsignia
+                                          rankNumber={rank.rankNumber}
+                                          unlocked={rankUnlocked}
+                                          size="sm"
+                                        />
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <ManagementRankInsignia
+                                      rankNumber={rank.rankNumber}
+                                      unlocked={rankUnlocked}
+                                      size="md"
+                                    />
+                                  )}
+                                </div>
+                                <div className="min-w-0 space-y-0.5 text-[11px]">
+                                  <p className="text-xs font-extrabold text-[#132a1c] leading-snug">
+                                    {formattedRankNum}. {rank.title}
+                                  </p>
+                                  <p className="text-[#4b6355]">
+                                    <strong>Team:</strong> {rank.teamSizeLabel}
+                                  </p>
+                                  <p className="text-[#4b6355]">
+                                    <strong>Task:</strong> {rank.requirementLabel}
+                                  </p>
+                                  <p className="text-[#14532d]">
+                                    <strong>Salary:</strong> {rank.rateLabel}
+                                  </p>
+                                  <p className="font-extrabold text-[#b45309]">
+                                    {rank.maxSalaryLabel}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <span
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap shrink-0 tabular-nums ${
+                                  rankUnlocked
+                                    ? 'bg-[#16a34a] text-white'
+                                    : 'bg-[#e5efe7] text-[#4b6355]'
+                                }`}
+                              >
+                                {rankUnlocked ? 'Unlocked ✓' : `${rankProgressPct}%`}
+                              </span>
+                            </div>
+
+                            {/* Individual Rank Milestone Bar + Auto Apply Button when Completed */}
+                            <div className="pt-1 border-t border-[#e4ece6] flex items-center justify-between gap-2">
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <div className="w-full h-2 rounded-full bg-[#e2e8f0] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${
+                                      rankUnlocked ? 'bg-[#16a34a]' : 'bg-[#2563eb]'
+                                    }`}
+                                    style={{ width: `${Math.max(4, rankProgressPct)}%` }}
+                                  />
+                                </div>
+                                <p className="text-[10px] text-[#5c7264] tabular-nums">
+                                  Direct: {validReferrals}/{directNeed}
+                                  {teamNeed > 0 ? ` · Team: ${teamSizeCount}/${teamNeed}` : ''}
+                                </p>
+                              </div>
+
+                              {rankUnlocked ? (
+                                <button
+                                  type="button"
+                                  disabled={isApprovedModerator || hasPendingApp}
+                                  onClick={() => {
+                                    setSelectedRankId(rank.id);
+                                    const formEl = document.getElementById('rgf-moderator-apply-form');
+                                    formEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                  }}
+                                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#166534] disabled:bg-[#dce6de] disabled:text-[#5c7264] text-[#fef08a] text-[10.5px] font-extrabold whitespace-nowrap shrink-0 transition"
+                                >
+                                  {isApprovedModerator
+                                    ? 'Appointed'
+                                    : hasPendingApp
+                                    ? 'Pending'
+                                    : 'Apply Position →'}
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#dce6de] text-[10px] font-bold text-[#64748b] whitespace-nowrap shrink-0">
+                                  <Lock className="w-3 h-3" />
+                                  <span>Locked</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Salary Calculation Rules & Examples */}
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-2.5 text-[11px]">
+                    <h5 className="text-xs font-extrabold text-[#14532d] border-b border-[#e4ece6] pb-2">
+                      Management Salary Calculation Rules &amp; Examples
+                    </h5>
+
+                    <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-2.5 space-y-1">
+                      <p className="font-extrabold text-[#132a1c]">Example 1: Intern Partner (Online Moderator)</p>
+                      <p className="text-[#4b6355]">
+                        You meet the promotion requirement (15 Tier-1 valid referrals) and reach 100 team members in January. After Admin approval: <strong>100 × RM 6 = RM 600</strong>.
+                      </p>
+                    </div>
+
+                    <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-2.5 space-y-1">
+                      <p className="font-extrabold text-[#132a1c]">Example 2: Junior Partner</p>
+                      <p className="text-[#4b6355]">
+                        Team reaches 300 members and promoted to Junior Partner: <strong>(100 × RM 6) + (200 × RM 7) = RM 2,000</strong>.
+                      </p>
+                    </div>
+
+                    <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-2.5 space-y-1">
+                      <p className="font-extrabold text-[#92400e]">Friendly Reminder (Monthly New Member Rule)</p>
+                      <p className="text-[#78350f] leading-relaxed">
+                        Monthly management salary counts new qualified members added that month (evaluated on the <strong>1st</strong>, disbursed on the <strong>15th</strong>). If not promoted to Junior Partner at 300 members, salary stays at Intern rate (300 × RM 6 = RM 1,800).
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 5 Official Requirements */}
+                  <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-2xl p-4 space-y-2 text-[11px] text-[#14532d]">
+                    <div className="flex items-center gap-1.5 font-extrabold">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>RGF Online Moderator Position Requirements</span>
+                    </div>
+                    <ol className="list-decimal pl-4 space-y-1.5 text-[#3f5949] leading-snug">
+                      <li>All moderator &amp; management roles must be applied for and approved by RGF Admin first.</li>
+                      <li>Applicants must have at least <strong>{minRequiredReferrals} Tier-1 direct subordinates</strong>.</li>
+                      <li>Only invited friends with wallet/investment balance <strong>≥ RM {minInviteBalance}</strong> count as valid members (trial accounts excluded).</li>
+                      <li>Moderators must assist their team responsibly and promote stable long-term growth.</li>
+                      <li>If a team adds zero new valid members for 30 consecutive days, demotion or cancellation may apply.</li>
+                    </ol>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom 2 Official RGF Farm & Partner Recruitment Banners */}
+              <div className="grid grid-cols-1 gap-2.5 pt-2 border-t border-[#dce6de]">
+                <div className="relative rounded-2xl overflow-hidden border border-[#166534]/45 shadow-sm h-28 bg-[#0f3d21]">
+                  <img
+                    src={LOGOS.digitalFarmPanorama}
+                    alt="Boer & Saanen Automated Herd Logistics"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover opacity-60"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/90 via-[#14532d]/70 to-transparent" />
+                  <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                    <div className="min-w-0 space-y-1">
+                      <span className="inline-block px-2 py-0.5 rounded bg-[#4ade80] text-[#052e16] text-[9.5px] font-black">
+                        RG ROYAL GOAT FARM
+                      </span>
+                      <h5 className="text-xs font-extrabold leading-tight truncate">
+                        Boer &amp; Saanen Automated Herd Logistics
+                      </h5>
+                      <p className="text-[10.5px] text-emerald-100/90 leading-snug line-clamp-2">
+                        Verified dairy &amp; breeding operations settled daily directly to member wallets.
+                      </p>
+                    </div>
+                    <img
+                      src={LOGOS.goatFarmWide}
+                      alt="Herd Seal"
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover border border-[#facc15]/70 shrink-0"
+                    />
+                  </div>
+                </div>
+
+                <div className="relative rounded-2xl overflow-hidden border border-[#eab308]/60 shadow-sm h-28 bg-[#14532d]">
+                  <img
+                    src={LOGOS.vibrantBanner}
+                    alt="6-Tier Partner Recruitment & Monthly Salary"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover opacity-50"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/92 via-[#14532d]/75 to-transparent" />
+                  <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                    <div className="min-w-0 space-y-1">
+                      <span className="inline-block px-2 py-0.5 rounded bg-[#facc15] text-[#451a03] text-[9.5px] font-black">
+                        CAREER &amp; SALARY RULE
+                      </span>
+                      <h5 className="text-xs font-extrabold leading-tight truncate">
+                        {enabledRanks.length}-Tier Partner Career · Eval 1st · Payout 15th
+                      </h5>
+                      <p className="text-[10.5px] text-emerald-100/90 leading-snug line-clamp-2">
+                        Earn RM 600 to RM 100,000+/month leading valid RGF Tier 1–3 teams.
+                      </p>
+                    </div>
+                    <img
+                      src={LOGOS.darkGreenGold}
+                      alt="RGF Crown Crest"
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-full object-cover border-2 border-[#facc15] shrink-0"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 3: RGF STORY & OFFICIAL JOB DESCRIPTION ==================== */}
+          {activeTab === 'story' && (
+            <div className="space-y-3">
+              {/* Page 3 Visual Banner + RG Digital Farm Story Card (Text below Banner + 3 Farm Metrics) */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl overflow-hidden shadow-xs">
+                <div className="relative h-40 sm:h-44 w-full bg-[#e8f5e9]">
+                  <img
+                    src={LOGOS.digitalFarmPanorama}
+                    alt="RG Digital Farm Panorama — Automated Dairy & Solar Barn"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/85 via-transparent to-transparent" />
+                  <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img
+                        src={LOGOS.darkGreenGold}
+                        alt="RGF Crest"
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-full object-cover border-2 border-[#facc15] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <h4 className="text-sm font-extrabold leading-tight truncate">
+                          RGF Royal Digital Farm Story
+                        </h4>
+                        <p className="text-[10.5px] text-emerald-100/95 truncate">
+                          Sustainable Boer &amp; Saanen Dairy Operations across Malaysia
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[10px] font-black whitespace-nowrap shrink-0">
+                      STORY &amp; JOB
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <p className="text-[11.5px] text-[#3f5949] leading-relaxed">
+                    Royal Goat Farm (RGF) connects modern agricultural partners with licensed commercial dairy and Boer breeding operations. From sustainable dairy management to automated milking systems, every staff level from <strong>Intern</strong> up to <strong>R9 Supreme Dominion</strong> oversees dedicated goat units, verifies daily milk quality, and shares predictable daily farm profits settled directly to their RM Wallet.
+                  </p>
+
+                  {/* 3 Clean Farm Operational Metric Tiles (from RG Digital Farm reference) */}
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
+                      <strong className="text-xs font-extrabold text-[#14532d] block tabular-nums">
+                        1000+
+                      </strong>
+                      <span className="text-[10px] font-semibold text-[#4b6355]">Dairy Goats</span>
+                    </div>
+                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
+                      <strong className="text-xs font-extrabold text-[#14532d] block">
+                        Automated
+                      </strong>
+                      <span className="text-[10px] font-semibold text-[#4b6355]">Milking</span>
+                    </div>
+                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
+                      <strong className="text-xs font-extrabold text-[#14532d] block tabular-nums">
+                        10+
+                      </strong>
+                      <span className="text-[10px] font-semibold text-[#4b6355]">Delivery Vans</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Official Daily Job Duties */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-2.5">
+                <h4 className="text-xs font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2">
+                  Daily Staff Job Description &amp; Ranch Tasks
+                </h4>
+                <div className="space-y-2 text-[11.5px]">
+                  {[
+                    {
+                      num: '01.',
+                      title: 'Morning Goat Feeding Verification',
+                      desc: 'Check Boer & Saanen paddock feed distribution and submit daily feeding confirmation rounds in Daily Task or Working Hall.'
+                    },
+                    {
+                      num: '02.',
+                      title: 'Milking Barn Hygiene Audit',
+                      desc: 'Confirm dairy sanitation checks for active goat stalls so fresh milk collection meets quality grade.'
+                    },
+                    {
+                      num: '03.',
+                      title: 'Fresh Milk Yield Settlement',
+                      desc: 'Collect daily yield output based strictly on your active staff level (Intern RM 5/day up to R9 RM 10,800/day).'
+                    },
+                    {
+                      num: '04.',
+                      title: 'Evening Silage & Health Log',
+                      desc: 'Complete final herbal fodder inspection to ensure your full daily salary cap is unlocked and withdrawable.'
+                    }
+                  ].map((duty) => (
+                    <div
+                      key={duty.num}
+                      className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-2.5"
+                    >
+                      <p className="font-extrabold text-[#14532d]">
+                        {duty.num} {duty.title}
+                      </p>
+                      <p className="text-[11px] text-[#4b6355] mt-0.5 leading-snug">{duty.desc}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Schedule, Salary Cap & Withdrawal Policy */}
+              <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-2xl p-4 space-y-2 text-[11px] text-[#14532d]">
+                <div className="flex items-center gap-1.5 font-extrabold">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Working Hours &amp; Withdrawal Schedule</span>
+                </div>
+                <p className="text-[#3f5949] leading-relaxed">
+                  <strong>Work Days:</strong> Interns (Monday – Sunday) · R1–R9 Staff (Monday – Friday)
+                  <br />
+                  <strong>Withdrawal Window:</strong> 10:00 AM to 5:00 PM · Minimum RM{' '}
+                  {siteConfig.minWithdraw.toFixed(0)} MYR · 1 withdrawal per day.
+                </p>
+                <div className="flex items-center gap-1.5 pt-1 text-[10.5px] font-bold text-[#15803d]">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Licensed RGF Farm Operation · Support: {siteConfig.supportHotline}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ==================== 30-DAY DAILY BONUS SPIN NOTIFICATION POPUP ==================== */}
+      {showSpinPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="30-Day Daily Bonus Spin Notification"
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3"
+        >
+          <div className="bg-gradient-to-b from-[#fffef5] to-white w-full max-w-[410px] rounded-3xl border-2 border-[#eab308] shadow-2xl overflow-hidden animate-pop-in flex flex-col max-h-[90vh]">
+            {/* Popup Notification Header */}
+            <div className="px-4 py-3 bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#facc15] text-[#451a03] flex items-center justify-center shrink-0 shadow-xs">
+                  <Gift className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#fef08a] text-[#451a03] text-[9.5px] font-black uppercase">
+                      DAY {currentCycleDay} / 30
+                    </span>
+                    {todayCalculation.isMilestone && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#f59e0b] text-white text-[9.5px] font-black uppercase">
+                        {todayCalculation.milestoneLabel}
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="text-[13.5px] font-extrabold leading-tight truncate mt-0.5">
+                    Daily Try Luck · 30-Day Bonus Spin
+                  </h4>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSpinPopup(false)}
+                aria-label="Close Daily Bonus Spin notification"
+                className="w-10 h-10 min-w-[44px] min-h-[44px] -mr-1.5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Popup Scrollable Content */}
+            <div className="p-4 space-y-3.5 overflow-y-auto">
+              {/* Day-by-Day Calculation Banner */}
+              <div className="bg-[#edf6ef] border border-[#b8dfc0] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+                <div>
+                  <span className="text-[10.5px] font-bold text-[#3f5949] block">
+                    Day {currentCycleDay} Calculated Multiplier ({todayCalculation.multiplier}x)
+                  </span>
+                  <strong className="text-sm font-extrabold text-[#14532d]">
+                    RM {todayCalculation.wheelSegments[0].toFixed(2)} – RM{' '}
+                    {todayCalculation.wheelSegments[5].toFixed(2)}
+                  </strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10.5px] font-bold text-[#3f5949] block">
+                    30-Day Pool Min
+                  </span>
+                  <strong className="text-sm font-extrabold text-[#15803d]">
+                    RM {thirtyDayMinTotal.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Large Interactive 6-Slice Spin Wheel */}
+              <div className="flex flex-col items-center justify-center pt-1">
+                <div className="relative w-52 h-52 flex items-center justify-center">
+                  {/* Top Red Pointer */}
+                  <div className="w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-t-[16px] border-t-[#dc2626] absolute -top-2 left-1/2 -translate-x-1/2 z-20 drop-shadow" />
+                  <svg
+                    viewBox="0 0 200 200"
+                    className="w-52 h-52 drop-shadow-md"
+                    style={{
+                      transform: `rotate(${wheelAngle}deg)`,
+                      transition: 'transform 1.85s cubic-bezier(0.14, 0.88, 0.24, 1)'
+                    }}
+                  >
+                    <circle cx="100" cy="100" r="96" fill="#14532d" stroke="#eab308" strokeWidth="5" />
+                    {todayCalculation.wheelSegments.map((prize, idx) => {
+                      const startDeg = idx * 60 - 90;
+                      const endDeg = startDeg + 60;
+                      const midDeg = startDeg + 30;
+                      const toRad = (d: number) => (d * Math.PI) / 180;
+                      const x1 = 100 + 91 * Math.cos(toRad(startDeg));
+                      const y1 = 100 + 91 * Math.sin(toRad(startDeg));
+                      const x2 = 100 + 91 * Math.cos(toRad(endDeg));
+                      const y2 = 100 + 91 * Math.sin(toRad(endDeg));
+                      const tx = 100 + 60 * Math.cos(toRad(midDeg));
+                      const ty = 100 + 60 * Math.sin(toRad(midDeg));
+                      const colors = ['#fef08a', '#16a34a', '#fde047', '#15803d', '#facc15', '#14532d'];
+                      const textColors = ['#78350f', '#ffffff', '#78350f', '#ffffff', '#451a03', '#fef08a'];
+                      return (
+                        <g key={idx}>
+                          <path
+                            d={`M100 100 L${x1.toFixed(2)} ${y1.toFixed(2)} A91 91 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
+                            fill={colors[idx]}
+                            stroke="#ffffff"
+                            strokeWidth="1.5"
+                          />
+                          <text
+                            x={tx.toFixed(2)}
+                            y={ty.toFixed(2)}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            transform={`rotate(${midDeg + 90}, ${tx.toFixed(2)}, ${ty.toFixed(2)})`}
+                            fontSize="10.5"
+                            fontWeight="900"
+                            fill={textColors[idx]}
+                          >
+                            RM {prize.toFixed(1)}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    <circle cx="100" cy="100" r="24" fill="#14532d" stroke="#fde047" strokeWidth="3.5" />
+                    <text
+                      x="100"
+                      y="97"
+                      textAnchor="middle"
+                      fontSize="8.5"
+                      fontWeight="900"
+                      fill="#fef08a"
+                    >
+                      DAY {currentCycleDay}
+                    </text>
+                    <text
+                      x="100"
+                      y="109"
+                      textAnchor="middle"
+                      fontSize="7.5"
+                      fontWeight="800"
+                      fill="#ffffff"
+                    >
+                      SPIN
+                    </text>
+                  </svg>
+                </div>
+
+                {checkedInToday && (spinPopupWonAmount !== null || lastLuckBonus !== null) && (
+                  <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-[#dcfce7] border border-[#86efac] text-center">
+                    <p className="text-xs font-extrabold text-[#14532d] tabular-nums">
+                      🎉 Day {currentCycleDay} Bonus Won: +RM{' '}
+                      {(spinPopupWonAmount ?? lastLuckBonus ?? todayCalculation.minPrize).toFixed(2)} Credited!
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* 30-Day Streak & Milestone Calendar inside Notification */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-extrabold text-[#3f5949]">
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-[#16a34a]" />
+                    <span>30-Day Daily Bonus Tracker</span>
+                  </span>
+                  <span className="tabular-nums text-[#15803d]">
+                    {completedCycleDays} / 30 Claimed
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
+                  {thirtyDaySchedule.map((item) => {
+                    const isDone = item.day <= completedCycleDays;
+                    const isTodayTarget = !checkedInToday && item.day === currentCycleDay;
+                    return (
+                      <div
+                        key={item.day}
+                        className={`py-1 px-0.5 rounded-lg border font-bold tabular-nums leading-tight ${
+                          isDone
+                            ? 'bg-[#16a34a] border-[#15803d] text-white'
+                            : isTodayTarget
+                            ? 'bg-[#fef08a] border-[#d97706] text-[#78350f] ring-2 ring-[#f59e0b]/70'
+                            : item.isMilestone
+                            ? 'bg-[#fffbeb] border-[#f59e0b] text-[#92400e]'
+                            : 'bg-[#f7f9f5] border-[#dce6de] text-[#4b6355]'
+                        }`}
+                      >
+                        <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
+                        <span className="block text-[8.5px]">RM{item.minPrize.toFixed(0)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Action CTA */}
+              {!canTryLuckNow ? (
+                <div className="space-y-2">
+                  <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl px-3 py-2 text-[11px] font-bold text-[#92400e] flex items-center gap-2">
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>Activate Free Intern or any R1–R9 Job Position first to spin your 30-Day Bonus!</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSpinPopup(false);
+                      setActiveTab('jobs');
+                      setJobSubTab('farm');
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-xs font-extrabold"
+                  >
+                    Activate Free Intern / View Job Levels →
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleTryYourLuck}
+                    disabled={checkedInToday || isSpinning}
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] disabled:from-[#dce6de] disabled:to-[#dce6de] disabled:text-[#5c7264] border-b-[3px] border-[#052e16] disabled:border-[#c3d3c6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
+                    <span>
+                      {checkedInToday
+                        ? `Day ${currentCycleDay} Bonus Claimed Today ✓`
+                        : isSpinning
+                        ? 'Spinning Day Bonus Wheel...'
+                        : `Spin Day ${currentCycleDay} Bonus Now`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSpinPopup(false)}
+                    className="w-full min-h-[38px] rounded-xl bg-[#edf6ef] text-[#14532d] text-[11.5px] font-extrabold hover:bg-[#dcfce7] transition"
+                  >
+                    Continue to My Position &amp; Job Hub
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

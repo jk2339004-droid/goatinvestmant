@@ -178,14 +178,99 @@ export async function renderQrCodeDataUrl(
   provider: GatewayProvider
 ): Promise<string> {
   return QRCode.toDataURL(payload, {
-    width: 400,
-    margin: 3,
-    errorCorrectionLevel: 'H',
+    width: 520,
+    margin: 4,
+    errorCorrectionLevel: 'M',
     color: {
       dark: getGatewayQrColor(provider),
       light: '#FFFFFF',
     },
   });
+}
+
+export async function renderBrandedDuitNowSlipDataUrl(params: {
+  payload: string;
+  provider: GatewayProvider;
+  accountName: string;
+  accountNumber: string;
+  amount: number;
+  orderId: string;
+}): Promise<string> {
+  const qrDataUrl = await renderQrCodeDataUrl(params.payload, params.provider);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 820;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return qrDataUrl;
+
+  // Crisp pure white base background
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Outer frame border
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+
+  // Header gradient banner (Malaysia National QR Pink/Crimson)
+  const grad = ctx.createLinearGradient(16, 16, canvas.width - 16, 120);
+  grad.addColorStop(0, '#be123c');
+  grad.addColorStop(1, '#d81b60');
+  ctx.fillStyle = grad;
+  ctx.fillRect(16, 16, canvas.width - 32, 108);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+  ctx.fillText('MALAYSIA NATIONAL QR · DUITNOW', canvas.width / 2, 62);
+
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `AUTO-FILLED AMOUNT: RM ${params.amount.toFixed(2)}`,
+    canvas.width / 2,
+    98
+  );
+
+  // Draw sharp QR code with generous white quiet zone
+  const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('QR load failed'));
+    image.src = qrDataUrl;
+  });
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(85, 148, 470, 470);
+  ctx.drawImage(qrImg, 90, 153, 460, 460);
+
+  // Footer summary
+  ctx.fillStyle = '#0F172A';
+  ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+  ctx.fillText(params.accountName || 'CHOW KONG MING', canvas.width / 2, 656);
+
+  ctx.fillStyle = '#1E3A8A';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(`Account / ID: ${params.accountNumber || '120156849462'}`, canvas.width / 2, 692);
+
+  ctx.fillStyle = '#15803D';
+  ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Pay Exact RM ${params.amount.toFixed(2)} · Order ${params.orderId}`,
+    canvas.width / 2,
+    732
+  );
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    "Supports Touch 'n Go · DuitNow · MAE · Boost · GrabPay · Alipay+ · PromptPay",
+    canvas.width / 2,
+    772
+  );
+
+  return canvas.toDataURL('image/png');
 }
 
 // Multi-pass jsQR decoder supporting pink/magenta Touch 'n Go / DuitNow QR cards & center crops

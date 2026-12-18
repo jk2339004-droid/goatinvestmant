@@ -29,7 +29,10 @@ import {
   UserCheck,
   Search,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Banknote,
+  Sparkles,
+  Ticket
 } from 'lucide-react';
 import {
   SiteConfig,
@@ -42,12 +45,25 @@ import {
   SupportChatMessage,
   UserProfile,
   ManagedUser,
+  CashCodeItem,
+  ModeratorApplication,
+  ManagementRankRule,
+  PlanUpgradeReturnRecord,
   LOGO_OPTIONS,
   LOGOS
 } from '../types/rgf';
 import { processUploadedQrImage, isEmvCoPayload } from '../utils/duitnowQr';
 
-type AdminTab = 'system' | 'gateways' | 'plans' | 'finance' | 'tasks' | 'support' | 'cms';
+type AdminTab =
+  | 'system'
+  | 'gateways'
+  | 'plans'
+  | 'finance'
+  | 'tasks'
+  | 'cashcodes'
+  | 'moderators'
+  | 'support'
+  | 'cms';
 
 interface AdminPanelProps {
   siteConfig: SiteConfig;
@@ -88,6 +104,40 @@ interface AdminPanelProps {
     initialBalance: number
   ) => void;
   onAdminSwitchActiveUser: (userId: string) => void;
+  cashCodes: CashCodeItem[];
+  onAdminCreateCashCode: (input: {
+    code: string;
+    bonusAmount: number;
+    maxUses: number;
+    note?: string;
+  }) => boolean;
+  onAdminToggleCashCode: (id: string) => void;
+  onAdminDeleteCashCode: (id: string) => void;
+  moderatorApplications: ModeratorApplication[];
+  managementRanks: ManagementRankRule[];
+  setManagementRanks: React.Dispatch<React.SetStateAction<ManagementRankRule[]>>;
+  onAdminUpdateUserReferrals: (
+    userId: string,
+    validReferralsCount: number,
+    teamSizeCount: number,
+    managementRole?: string | null
+  ) => void;
+  onAdminReviewModeratorApp: (
+    appId: string,
+    decision: 'approved' | 'rejected' | 'revoked',
+    remark?: string,
+    bonusAmount?: number
+  ) => void;
+  onAdminPayModeratorSalary: (userId: string, amount: number, roleLabel: string) => void;
+  onAdminDeleteModeratorApp: (appId: string) => void;
+  planUpgradeReturns: PlanUpgradeReturnRecord[];
+  onAdminProcessPlanReturn: (
+    returnId: string,
+    decision: 'returned' | 'rejected',
+    customAmount?: number,
+    note?: string
+  ) => void;
+  onAdminManualPlanCloseBonus: (userId: string, amount: number, note?: string) => void;
   onClose: () => void;
   showToast: (msg: string) => void;
 }
@@ -126,6 +176,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAdminDeleteUser,
   onAdminCreateUser,
   onAdminSwitchActiveUser,
+  cashCodes,
+  onAdminCreateCashCode,
+  onAdminToggleCashCode,
+  onAdminDeleteCashCode,
+  moderatorApplications,
+  managementRanks,
+  setManagementRanks,
+  onAdminUpdateUserReferrals,
+  onAdminReviewModeratorApp,
+  onAdminPayModeratorSalary,
+  onAdminDeleteModeratorApp,
+  planUpgradeReturns,
+  onAdminProcessPlanReturn,
+  onAdminManualPlanCloseBonus,
   onClose,
   showToast
 }) => {
@@ -159,6 +223,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Task editor state
   const [editingTask, setEditingTask] = useState<RanchTaskItem | null>(null);
   const [isCreatingTask, setIsCreatingTask] = useState<boolean>(false);
+
+  // Cash Code generator state
+  const [newCashCode, setNewCashCode] = useState<string>('');
+  const [newCashBonus, setNewCashBonus] = useState<string>('15');
+  const [newCashMaxUses, setNewCashMaxUses] = useState<string>('30');
+  const [newCashNote, setNewCashNote] = useState<string>('');
+
+  // Moderator Jobs control state
+  const [modTargetUserId, setModTargetUserId] = useState<string>(activeSessionUserId);
+  const [modValidRefsInput, setModValidRefsInput] = useState<string>('15');
+  const [modTeamSizeInput, setModTeamSizeInput] = useState<string>('25');
+  const [modRoleInput, setModRoleInput] = useState<string>('');
+  const [modAppBonusInputs, setModAppBonusInputs] = useState<Record<string, string>>({});
+  const [modAppRemarkInputs, setModAppRemarkInputs] = useState<Record<string, string>>({});
+  const [modSalaryPayInput, setModSalaryPayInput] = useState<string>('600');
+
+  // Add / Manage Moderator Job Positions state
+  const [showAddModRankForm, setShowAddModRankForm] = useState<boolean>(false);
+  const [newRankNumber, setNewRankNumber] = useState<string>('7');
+  const [newRankTitle, setNewRankTitle] = useState<string>('');
+  const [newRankTeamSize, setNewRankTeamSize] = useState<string>('150–400 members (Level 3 team)');
+  const [newRankReq, setNewRankReq] = useState<string>('Level 1 direct valid invites ≥ 20 members');
+  const [newRankMinRef, setNewRankMinRef] = useState<string>('20');
+  const [newRankRatePerPerson, setNewRankRatePerPerson] = useState<string>('12');
+  const [newRankRateLabel, setNewRankRateLabel] = useState<string>('RM 12 / person');
+  const [newRankMaxSalary, setNewRankMaxSalary] = useState<string>('Up to RM 5,000 / month');
+  const [newRankLogo, setNewRankLogo] = useState<string>(LOGO_OPTIONS[0]?.src || LOGOS.darkGreenGold);
+
+  // Plan Upgrade / Close Return Bonus manager state
+  const [planReturnAmountEdits, setPlanReturnAmountEdits] = useState<Record<string, string>>({});
+  const [planReturnNoteEdits, setPlanReturnNoteEdits] = useState<Record<string, string>>({});
+  const [manualReturnUserId, setManualReturnUserId] = useState<string>(activeSessionUserId);
+  const [manualReturnAmount, setManualReturnAmount] = useState<string>('150');
+  const [manualReturnNote, setManualReturnNote] = useState<string>('Old Plan Closed Return Bonus');
+
+  const pendingModAppsCount = moderatorApplications.filter((a) => a.status === 'pending').length;
+  const pendingPlanReturnsCount = planUpgradeReturns.filter((r) => r.status === 'pending').length;
+
+  const handleGenerateRandomCode = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let seg1 = '';
+    let seg2 = '';
+    for (let i = 0; i < 4; i++) {
+      seg1 += chars[Math.floor(Math.random() * chars.length)];
+    }
+    for (let i = 0; i < 3; i++) {
+      seg2 += chars[Math.floor(Math.random() * chars.length)];
+    }
+    setNewCashCode(`RGF-${seg1}-${seg2}`);
+  };
 
   const pendingRequests = requests.filter((r) => r.status === 'pending');
   const activePlan = tiers.find((t) => t.id === activePlanId) || null;
@@ -230,9 +344,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     },
     {
       id: 'plans' as const,
-      label: `Plans (${tiers.length})`,
+      label:
+        pendingPlanReturnsCount > 0
+          ? `Plans (${tiers.length} · ${pendingPlanReturnsCount})`
+          : `Plans (${tiers.length})`,
       step: 3,
-      desc: 'Packages, Daily Tasks & Yield',
+      desc: 'Packages, Daily Tasks & Plan Returns',
       icon: Layers
     },
     {
@@ -253,16 +370,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       icon: ClipboardCheck
     },
     {
+      id: 'cashcodes' as const,
+      label: `Cash Codes (${cashCodes.length})`,
+      step: 6,
+      desc: 'Generate & Track Bonus Codes',
+      icon: Banknote
+    },
+    {
+      id: 'moderators' as const,
+      label:
+        pendingModAppsCount > 0
+          ? `Moderator Jobs (${pendingModAppsCount})`
+          : `Moderator Jobs (${moderatorApplications.length})`,
+      step: 7,
+      desc: '15-Ref Applications & Salaries',
+      icon: UserCheck
+    },
+    {
       id: 'support' as const,
       label: totalUnreadSupport > 0 ? `Live Chat (${totalUnreadSupport})` : 'Live Chat',
-      step: 6,
+      step: 8,
       desc: 'Personal 1-on-1 User Support',
       icon: MessageCircle
     },
     {
       id: 'cms' as const,
       label: 'Frontend CMS',
-      step: 7,
+      step: 9,
       desc: 'Banner, Headlines & Instructions',
       icon: Globe
     }
@@ -610,12 +744,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   desc: 'Display the Jadual Staf RS & Farm Licence popups when entering the site.'
                 },
                 {
+                  key: 'planCloseAutoReturnEnabled' as const,
+                  title: 'Auto-Return Old Plan Balance on Plan Switch',
+                  desc: 'When ON, switching to a new plan auto-credits old plan return bonus immediately. When OFF, Admin approves the exact RM return amount.'
+                },
+                {
                   key: 'maintenanceMode' as const,
                   title: 'Site Maintenance Mode',
                   desc: 'Temporarily lock user pages with a custom maintenance notice.'
                 }
               ].map((rule) => {
-                const enabled = siteConfig[rule.key];
+                const enabled =
+                  rule.key === 'planCloseAutoReturnEnabled'
+                    ? siteConfig.planCloseAutoReturnEnabled !== false
+                    : Boolean(siteConfig[rule.key]);
                 return (
                   <div
                     key={rule.key}
@@ -735,6 +877,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     }
                     className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1">
+                    Plan Close Default Return (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={siteConfig.planCloseReturnPercent ?? 100}
+                    onChange={(e) =>
+                      updateConfig(
+                        'planCloseReturnPercent',
+                        Math.max(0, Math.min(500, Number(e.target.value) || 0))
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <p className="text-[11px] text-[#5c7264] leading-snug">
+                    Used when an active plan closes during upgrade (unless plan sets a fixed RM override).
+                  </p>
                 </div>
               </div>
 
@@ -1343,6 +1511,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     />
                   </div>
                   <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Close Return Override (RM, 0 = Auto %)
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      min={0}
+                      value={editingPlan.closeReturnBonus ?? 0}
+                      onChange={(e) =>
+                        setEditingPlan({
+                          ...editingPlan,
+                          closeReturnBonus: Math.max(0, Number(e.target.value) || 0)
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] tabular-nums font-bold"
+                    />
+                  </div>
+                  <div>
                     <label className="font-bold text-[#3f5949] block mb-1">Plan Goat Photo / Badge</label>
                     <div className="flex items-center gap-2">
                       <img
@@ -1431,6 +1617,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       Min RM {tier.minAmount.toLocaleString()} · {tier.dailyRate}%/day · {tier.maxRounds} tasks/day · RM{' '}
                       {tier.taskReward.toFixed(2)}/task (RM {(tier.maxRounds * tier.taskReward).toFixed(2)}/day)
                     </p>
+                    <p className="text-[10.5px] text-[#b45309] font-bold mt-0.5 tabular-nums">
+                      Close Return:{' '}
+                      {tier.closeReturnBonus && tier.closeReturnBonus > 0
+                        ? `Fixed RM ${tier.closeReturnBonus.toFixed(2)}`
+                        : `${siteConfig.planCloseReturnPercent ?? 100}% + Unclaimed Daily Profit`}
+                    </p>
                     <div className="flex items-center gap-1.5 mt-2.5">
                       <button
                         type="button"
@@ -1468,6 +1660,236 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Plan Upgrade / Close Return Bonus Manager */}
+            <div className="bg-white border-2 border-[#eab308]/70 rounded-2xl p-4 space-y-4 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e4ece6] pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#132a1c] flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-[#ca8a04]" />
+                    <span>
+                      Plan Upgrade &amp; Old Plan Close Return Manager ({planUpgradeReturns.length})
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-[#5c7264] mt-0.5">
+                    When a user switches to a new plan, their old plan closes. Set Auto-Return ON/OFF or manually approve &amp; credit exact RM return bonus.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = siteConfig.planCloseAutoReturnEnabled === false;
+                      updateConfig('planCloseAutoReturnEnabled', next);
+                      showToast(`Plan Close Auto-Return ${next ? 'enabled' : 'disabled (Admin review)'}.`);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition ${
+                      siteConfig.planCloseAutoReturnEnabled !== false
+                        ? 'bg-[#16a34a] text-white'
+                        : 'bg-[#fef3c7] text-[#92400e] border border-[#f59e0b]'
+                    }`}
+                  >
+                    {siteConfig.planCloseAutoReturnEnabled !== false
+                      ? 'Auto-Return: ON'
+                      : 'Auto-Return: OFF (Manual)'}
+                  </button>
+                  <div className="flex items-center gap-1.5 bg-[#f7f9f5] border border-[#cde0d1] rounded-xl px-2.5 py-1 text-[11px]">
+                    <span className="font-bold text-[#3f5949]">Return %:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={siteConfig.planCloseReturnPercent ?? 100}
+                      onChange={(e) =>
+                        updateConfig(
+                          'planCloseReturnPercent',
+                          Math.max(0, Math.min(500, Number(e.target.value) || 0))
+                        )
+                      }
+                      className="w-14 bg-transparent font-extrabold text-[#14532d] tabular-nums focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Direct Admin Return Bonus Sender */}
+              <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-3 space-y-2.5">
+                <p className="text-xs font-extrabold text-[#92400e]">
+                  Send Direct Plan Close Return Bonus to Member
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                  <select
+                    value={manualReturnUserId}
+                    onChange={(e) => setManualReturnUserId(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl border border-[#fcd34d] bg-white font-bold text-[#132a1c]"
+                  >
+                    {managedUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.fullName} ({u.id})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={manualReturnAmount}
+                    onChange={(e) => setManualReturnAmount(e.target.value)}
+                    placeholder="Return RM Amount"
+                    className="px-2.5 py-2 rounded-xl border border-[#fcd34d] bg-white font-extrabold tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    value={manualReturnNote}
+                    onChange={(e) => setManualReturnNote(e.target.value)}
+                    placeholder="Reason / Closed Plan Name"
+                    className="px-2.5 py-2 rounded-xl border border-[#fcd34d] bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAdminManualPlanCloseBonus(
+                        manualReturnUserId,
+                        Number(manualReturnAmount),
+                        manualReturnNote
+                      )
+                    }
+                    className="px-3 py-2 rounded-xl bg-[#14532d] hover:bg-[#166534] text-white font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Return Bonus</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Closed Plan Return Queue & History */}
+              {planUpgradeReturns.length === 0 ? (
+                <p className="text-xs text-[#5c7264] bg-[#f7f9f5] border border-[#dce6de] rounded-xl px-3.5 py-3">
+                  No plan close returns recorded yet. When a user switches from an active plan to a new plan, it appears here.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {planUpgradeReturns.map((rec) => {
+                    const editedAmountStr =
+                      planReturnAmountEdits[rec.id] ?? rec.returnAmount.toFixed(2);
+                    const editedNoteStr = planReturnNoteEdits[rec.id] ?? rec.note ?? '';
+                    return (
+                      <div
+                        key={rec.id}
+                        className={`rounded-xl border p-3 space-y-2 text-xs ${
+                          rec.status === 'pending'
+                            ? 'bg-[#fffef5] border-[#f59e0b]'
+                            : 'bg-[#f7f9f5] border-[#dce6de]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-extrabold text-[#132a1c]">
+                              {rec.fullName} ({rec.userId})
+                            </span>
+                            <span className="text-[11px] text-[#5c7264] block">
+                              Closed: <strong>{rec.oldPlanName}</strong> → Activated:{' '}
+                              <strong>{rec.newPlanName}</strong>
+                            </span>
+                            <span className="text-[10.5px] text-[#5c7264] tabular-nums">
+                              {rec.createdAt}
+                              {rec.unclaimedProfit > 0
+                                ? ` · Unclaimed Profit: RM ${rec.unclaimedProfit.toFixed(2)}`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <strong className="text-sm font-extrabold text-[#15803d] tabular-nums block">
+                              +RM {rec.returnAmount.toFixed(2)}
+                            </strong>
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                rec.status === 'pending'
+                                  ? 'bg-[#fef3c7] text-[#92400e]'
+                                  : rec.status === 'rejected'
+                                  ? 'bg-[#fee2e2] text-[#b91c1c]'
+                                  : 'bg-[#dcfce7] text-[#15803d]'
+                              }`}
+                            >
+                              {rec.status}
+                            </span>
+                          </div>
+                        </div>
+
+                        {rec.status === 'pending' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              value={editedAmountStr}
+                              onChange={(e) =>
+                                setPlanReturnAmountEdits((prev) => ({
+                                  ...prev,
+                                  [rec.id]: e.target.value
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white font-extrabold tabular-nums"
+                              placeholder="Return RM"
+                            />
+                            <input
+                              type="text"
+                              value={editedNoteStr}
+                              onChange={(e) =>
+                                setPlanReturnNoteEdits((prev) => ({
+                                  ...prev,
+                                  [rec.id]: e.target.value
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white sm:col-span-2"
+                              placeholder="Admin remark..."
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdminProcessPlanReturn(
+                                    rec.id,
+                                    'returned',
+                                    Number(editedAmountStr),
+                                    editedNoteStr
+                                  )
+                                }
+                                className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#16a34a] text-white font-extrabold inline-flex items-center justify-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" /> Return RM
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdminProcessPlanReturn(
+                                    rec.id,
+                                    'rejected',
+                                    Number(editedAmountStr),
+                                    editedNoteStr
+                                  )
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-[#fee2e2] text-[#b91c1c] font-bold"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          rec.note && (
+                            <p className="text-[11px] text-[#4b6355]">
+                              Note: {rec.note}
+                              {rec.processedAt ? ` · Processed ${rec.processedAt}` : ''}
+                            </p>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2480,6 +2902,1060 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
         )}
+
+        {/* ==================== CASH CODES GENERATOR & MANAGEMENT ==================== */}
+        {activeTab === 'cashcodes' && (() => {
+          const totalIssuedClaims = cashCodes.reduce((sum, c) => sum + c.usedCount, 0);
+          const totalBonusGiven = cashCodes.reduce(
+            (sum, c) => sum + c.usedCount * c.bonusAmount,
+            0
+          );
+          const activeCodeCount = cashCodes.filter(
+            (c) => c.enabled && c.usedCount < c.maxUses
+          ).length;
+
+          return (
+            <div className="space-y-4">
+              {/* Summary Metrics */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3">
+                  <span className="text-[11px] font-semibold text-[#5c7264] block">
+                    Active Cash Codes
+                  </span>
+                  <strong className="text-base sm:text-lg font-extrabold text-[#14532d] tabular-nums">
+                    {activeCodeCount} / {cashCodes.length}
+                  </strong>
+                </div>
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3">
+                  <span className="text-[11px] font-semibold text-[#5c7264] block">
+                    Total Claims
+                  </span>
+                  <strong className="text-base sm:text-lg font-extrabold text-[#132a1c] tabular-nums">
+                    {totalIssuedClaims}
+                  </strong>
+                </div>
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3">
+                  <span className="text-[11px] font-semibold text-[#5c7264] block">
+                    Bonus Paid Out
+                  </span>
+                  <strong className="text-base sm:text-lg font-extrabold text-[#15803d] tabular-nums">
+                    RM {totalBonusGiven.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Generate New Cash Code Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const ok = onAdminCreateCashCode({
+                    code: newCashCode,
+                    bonusAmount: parseFloat(newCashBonus) || 0,
+                    maxUses: parseInt(newCashMaxUses, 10) || 1,
+                    note: newCashNote
+                  });
+                  if (ok) {
+                    setNewCashCode('');
+                    setNewCashNote('');
+                  }
+                }}
+                className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4ece6] pb-2.5">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#132a1c]">
+                      Generate Cash Code for Users
+                    </h2>
+                    <p className="text-[11px] text-[#5c7264]">
+                      Create random or custom RM cash bonus codes that users redeem from Home · Cash Code.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGenerateRandomCode}
+                    className="min-h-[40px] px-3 py-2 rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#86efac] text-[#14532d] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#16a34a]" />
+                    <span>Generate Random</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Cash Code</label>
+                    <input
+                      type="text"
+                      value={newCashCode}
+                      onChange={(e) => setNewCashCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. RGF-GOLD50"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-mono font-extrabold uppercase text-[#14532d] outline-none focus:border-[#16a34a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Bonus Amount (RM)</label>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.5"
+                      value={newCashBonus}
+                      onChange={(e) => setNewCashBonus(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums outline-none focus:border-[#16a34a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Max Users / Claims</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={newCashMaxUses}
+                      onChange={(e) => setNewCashMaxUses(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums outline-none focus:border-[#16a34a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Note / Label (Optional)</label>
+                    <input
+                      type="text"
+                      value={newCashNote}
+                      onChange={(e) => setNewCashNote(e.target.value)}
+                      placeholder="Weekend Promo Bonus"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] outline-none focus:border-[#16a34a]"
+                    />
+                  </div>
+                </div>
+
+                {/* Quick Bonus Presets + Submit */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-[#5c7264] mr-1">Quick RM:</span>
+                    {[5, 10, 25, 50, 100].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setNewCashBonus(String(preset))}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold tabular-nums border whitespace-nowrap shrink-0 transition ${
+                          Number(newCashBonus) === preset
+                            ? 'bg-[#14532d] text-white border-[#14532d]'
+                            : 'bg-[#f7f9f5] text-[#14532d] border-[#cde0d1] hover:bg-[#edf6ef]'
+                        }`}
+                      >
+                        RM {preset}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create Cash Code</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Cash Codes Registry List */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2.5">
+                  <h3 className="text-sm font-extrabold text-[#132a1c]">
+                    Generated Cash Codes ({cashCodes.length})
+                  </h3>
+                  <span className="text-[11px] text-[#5c7264]">
+                    1 claim allowed per user account
+                  </span>
+                </div>
+
+                {cashCodes.length === 0 ? (
+                  <p className="text-xs text-[#5c7264] text-center py-6 bg-[#f7f9f5] rounded-xl border border-[#e4ece6]">
+                    No Cash Codes created yet. Generate one above to share with users.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {cashCodes.map((item) => {
+                      const isExhausted = item.usedCount >= item.maxUses;
+                      return (
+                        <div
+                          key={item.id}
+                          className="border border-[#dce6de] bg-[#f7f9f5] rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-mono text-sm font-extrabold text-[#14532d]">
+                                <Ticket className="w-4 h-4 text-[#16a34a] shrink-0" />
+                                {item.code}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(item.code).catch(() => {});
+                                  showToast(`Copied Cash Code ${item.code}`);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-white border border-[#cde0d1] hover:bg-[#edf6ef] text-[10.5px] font-bold text-[#14532d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3f5949] tabular-nums">
+                              <strong className="text-[#15803d]">
+                                +RM {item.bonusAmount.toFixed(2)}
+                              </strong>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                Claims: <strong>{item.usedCount}</strong> / {item.maxUses}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  !item.enabled
+                                    ? 'font-bold text-[#991b1b]'
+                                    : isExhausted
+                                    ? 'font-bold text-[#b45309]'
+                                    : 'font-bold text-[#15803d]'
+                                }
+                              >
+                                {!item.enabled
+                                  ? 'Paused'
+                                  : isExhausted
+                                  ? 'Limit Reached'
+                                  : 'Active'}
+                              </span>
+                              {item.createdAt && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[#5c7264]">{item.createdAt}</span>
+                                </>
+                              )}
+                            </div>
+
+                            {item.note && (
+                              <p className="text-[11px] text-[#5c7264]">{item.note}</p>
+                            )}
+
+                            {item.redeemedByUserIds.length > 0 && (
+                              <p className="text-[10.5px] text-[#4b6355] truncate">
+                                Claimed by: {item.redeemedByUserIds.join(', ')}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onAdminToggleCashCode(item.id)}
+                              className={`min-h-[40px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition ${
+                                item.enabled
+                                  ? 'bg-white border-[#fcd34d] text-[#92400e] hover:bg-[#fffbeb]'
+                                  : 'bg-[#dcfce7] border-[#86efac] text-[#14532d] hover:bg-[#bbf7d0]'
+                              }`}
+                            >
+                              {item.enabled ? (
+                                <>
+                                  <Lock className="w-3.5 h-3.5" />
+                                  <span>Pause</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  <span>Activate</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAdminDeleteCashCode(item.id)}
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-[#fecaca] text-[#991b1b] hover:bg-[#fef2f2] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ==================== MODERATOR JOBS & MANAGEMENT CONTROL ==================== */}
+        {activeTab === 'moderators' && (() => {
+          const effectiveModUser =
+            managedUsers.find((u) => u.id === modTargetUserId) || managedUsers[0] || null;
+
+          return (
+            <div className="space-y-4">
+              {/* Recruitment Thresholds & Global Toggle */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4ece6] pb-2.5">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#132a1c]">
+                      RGF Online Moderator Recruitment Settings
+                    </h2>
+                    <p className="text-[11px] text-[#5c7264]">
+                      Control the referral threshold, invited member minimum balance, and open/pause status.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateConfig(
+                        'moderatorApplicationsEnabled',
+                        !(siteConfig.moderatorApplicationsEnabled !== false)
+                      )
+                    }
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-extrabold border whitespace-nowrap shrink-0 transition ${
+                      siteConfig.moderatorApplicationsEnabled !== false
+                        ? 'bg-[#dcfce7] border-[#4ade80] text-[#14532d]'
+                        : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                    }`}
+                  >
+                    {siteConfig.moderatorApplicationsEnabled !== false
+                      ? 'Applications Open ✓'
+                      : 'Applications Paused'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Min Valid Tier-1 Referrals Required
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={siteConfig.moderatorMinReferrals ?? 15}
+                      onChange={(e) =>
+                        updateConfig(
+                          'moderatorMinReferrals',
+                          Math.max(1, parseInt(e.target.value, 10) || 15)
+                        )
+                      }
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Min Invited Member Balance (RM)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={siteConfig.moderatorMinInviteBalance ?? 150}
+                      onChange={(e) =>
+                        updateConfig(
+                          'moderatorMinInviteBalance',
+                          Math.max(0, parseFloat(e.target.value) || 0)
+                        )
+                      }
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Adjust User Valid Referrals, Team Size & Moderator Role */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
+                <div className="border-b border-[#e4ece6] pb-2.5">
+                  <h3 className="text-sm font-extrabold text-[#132a1c]">
+                    User Referral Count, Team Size &amp; Salary Payout Control
+                  </h3>
+                  <p className="text-[11px] text-[#5c7264]">
+                    Verify or update any member&apos;s valid referral count (15+), assign Moderator title, or pay monthly salary directly.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Select Member</label>
+                    <select
+                      value={effectiveModUser?.id || ''}
+                      onChange={(e) => {
+                        const uid = e.target.value;
+                        setModTargetUserId(uid);
+                        const u = managedUsers.find((m) => m.id === uid);
+                        if (u) {
+                          setModValidRefsInput(String(u.validReferralsCount ?? 0));
+                          setModTeamSizeInput(String(u.teamSizeCount ?? 0));
+                          setModRoleInput(u.managementRole || '');
+                        }
+                      }}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold"
+                    >
+                      {managedUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.fullName} ({u.id}) · {u.validReferralsCount ?? 0} Ref
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Valid Referrals (L1)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={modValidRefsInput}
+                      onChange={(e) => setModValidRefsInput(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Level 1–3 Team Size
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={modTeamSizeInput}
+                      onChange={(e) => setModTeamSizeInput(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Assigned Moderator Role
+                    </label>
+                    <select
+                      value={modRoleInput}
+                      onChange={(e) => setModRoleInput(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold"
+                    >
+                      <option value="">None (Standard Member)</option>
+                      {managementRanks.map((r) => (
+                        <option key={r.id} value={r.title}>
+                          {r.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {effectiveModUser && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAdminUpdateUserReferrals(
+                            effectiveModUser.id,
+                            Math.max(0, parseInt(modValidRefsInput, 10) || 0),
+                            Math.max(0, parseInt(modTeamSizeInput, 10) || 0),
+                            modRoleInput.trim() || null
+                          )
+                        }
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition"
+                      >
+                        Save User Referrals &amp; Role
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModValidRefsInput('15');
+                          setModTeamSizeInput('25');
+                          onAdminUpdateUserReferrals(
+                            effectiveModUser.id,
+                            15,
+                            25,
+                            modRoleInput.trim() || null
+                          );
+                        }}
+                        className="min-h-[42px] px-3 py-2 rounded-xl bg-[#edf6ef] border border-[#86efac] hover:bg-[#dcfce7] text-[#14532d] text-xs font-extrabold whitespace-nowrap shrink-0 transition"
+                      >
+                        Set 15 Referrals (Unlock Apply)
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        value={modSalaryPayInput}
+                        onChange={(e) => setModSalaryPayInput(e.target.value)}
+                        className="w-24 min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] text-xs font-extrabold tabular-nums"
+                        aria-label="Moderator Salary RM"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAdminPayModeratorSalary(
+                            effectiveModUser.id,
+                            parseFloat(modSalaryPayInput) || 0,
+                            effectiveModUser.managementRole || 'RGF Online Moderator'
+                          )
+                        }
+                        className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#166534] text-[#fef08a] text-xs font-extrabold whitespace-nowrap shrink-0 transition"
+                      >
+                        Pay RM Salary
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Applications Review Queue */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2.5">
+                  <h3 className="text-sm font-extrabold text-[#132a1c]">
+                    Moderator Job Applications ({moderatorApplications.length})
+                  </h3>
+                  <span className="text-[11px] font-bold text-[#b45309] tabular-nums">
+                    {pendingModAppsCount} pending review
+                  </span>
+                </div>
+
+                {moderatorApplications.length === 0 ? (
+                  <p className="text-xs text-[#5c7264] text-center py-6 bg-[#f7f9f5] rounded-xl border border-[#e4ece6]">
+                    No Online Moderator applications submitted yet. Users with {siteConfig.moderatorMinReferrals ?? 15}+ referrals can apply from Daily Try Luck + Job -&gt; Job Position.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {moderatorApplications.map((app) => {
+                      const bonusVal = modAppBonusInputs[app.id] ?? '600';
+                      const remarkVal = modAppRemarkInputs[app.id] ?? app.adminRemark ?? '';
+
+                      return (
+                        <div
+                          key={app.id}
+                          className="border border-[#dce6de] bg-[#f7f9f5] rounded-2xl p-3.5 space-y-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-extrabold text-[#132a1c]">
+                                {app.fullName} ({app.userId}) · {app.targetRankTitle}
+                              </p>
+                              <p className="text-[11px] text-[#4b6355] mt-0.5 tabular-nums">
+                                Contact: <strong>{app.contactHandle || app.phone}</strong> · Valid Referrals:{' '}
+                                <strong>{app.validReferralsCount}</strong> · Team:{' '}
+                                <strong>{app.teamSizeCount}</strong> · {app.appliedAt}
+                              </p>
+                              {app.experienceNote && (
+                                <p className="text-[11px] text-[#3f5949] mt-1 bg-white border border-[#e4ece6] rounded-lg px-2.5 py-1.5">
+                                  &ldquo;{app.experienceNote}&rdquo;
+                                </p>
+                              )}
+                            </div>
+
+                            <span
+                              className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold uppercase whitespace-nowrap shrink-0 ${
+                                app.status === 'approved'
+                                  ? 'bg-[#dcfce7] text-[#14532d]'
+                                  : app.status === 'pending'
+                                  ? 'bg-[#fef3c7] text-[#92400e]'
+                                  : 'bg-[#fee2e2] text-[#991b1b]'
+                              }`}
+                            >
+                              {app.status}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={remarkVal}
+                              onChange={(e) =>
+                                setModAppRemarkInputs((prev) => ({
+                                  ...prev,
+                                  [app.id]: e.target.value
+                                }))
+                              }
+                              placeholder="Admin remark / welcome note..."
+                              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white text-xs"
+                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min="0"
+                                value={bonusVal}
+                                onChange={(e) =>
+                                  setModAppBonusInputs((prev) => ({
+                                    ...prev,
+                                    [app.id]: e.target.value
+                                  }))
+                                }
+                                placeholder="Salary Bonus RM"
+                                className="w-28 min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#cde0d1] bg-white text-xs font-bold tabular-nums"
+                              />
+                              <span className="text-[10.5px] text-[#5c7264]">
+                                Optional RM credit on approve
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {app.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdminReviewModeratorApp(
+                                    app.id,
+                                    'approved',
+                                    remarkVal,
+                                    parseFloat(bonusVal) || 0
+                                  )
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Approve &amp; Appoint</span>
+                              </button>
+                            )}
+                            {app.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdminReviewModeratorApp(app.id, 'rejected', remarkVal)
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#fecaca] text-[#991b1b] hover:bg-[#fef2f2] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            {app.status === 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdminReviewModeratorApp(app.id, 'revoked', remarkVal)
+                                }
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#fcd34d] text-[#92400e] hover:bg-[#fffbeb] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>Demote / Revoke</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onAdminDeleteModeratorApp(app.id)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#e4ece6] text-[#5c7264] hover:text-[#991b1b] text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Editable Management Rank Rules + Logos + Add New Position */}
+              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4ece6] pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#132a1c]">
+                      Manage Moderator Job Positions &amp; Logos ({managementRanks.length})
+                    </h3>
+                    <p className="text-[11px] text-[#5c7264]">
+                      Add new job positions, customize crests/logos, requirements &amp; salary caps. Syncs live to user Job Position.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewRankNumber(String(managementRanks.length + 1));
+                      setShowAddModRankForm((prev) => !prev);
+                    }}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-[#fef08a] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{showAddModRankForm ? 'Close Form' : 'Add New Job Position'}</span>
+                  </button>
+                </div>
+
+                {/* Add New Job Position Form */}
+                {showAddModRankForm && (
+                  <div className="bg-[#f0fdf4] border-2 border-[#16a34a] rounded-2xl p-4 space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-extrabold text-[#14532d]">
+                        Create New Online Moderator / Partner Job Position
+                      </h4>
+                      <span className="text-[10.5px] font-bold text-[#15803d]">
+                        Rank #{newRankNumber || managementRanks.length + 1}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Rank #
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={newRankNumber}
+                          onChange={(e) => setNewRankNumber(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-bold tabular-nums"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Position Title
+                        </label>
+                        <input
+                          type="text"
+                          value={newRankTitle}
+                          onChange={(e) => setNewRankTitle(e.target.value)}
+                          placeholder="e.g. Executive Ranch Coordinator"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Team Size Label
+                        </label>
+                        <input
+                          type="text"
+                          value={newRankTeamSize}
+                          onChange={(e) => setNewRankTeamSize(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Task / Qualification Requirement
+                        </label>
+                        <input
+                          type="text"
+                          value={newRankReq}
+                          onChange={(e) => setNewRankReq(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Min Valid Referrals
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={newRankMinRef}
+                          onChange={(e) => setNewRankMinRef(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-bold tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Rate RM / Person
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={newRankRatePerPerson}
+                          onChange={(e) => setNewRankRatePerPerson(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-bold tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Salary Rate Label
+                        </label>
+                        <input
+                          type="text"
+                          value={newRankRateLabel}
+                          onChange={(e) => setNewRankRateLabel(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                          Max Monthly Cap
+                        </label>
+                        <input
+                          type="text"
+                          value={newRankMaxSalary}
+                          onChange={(e) => setNewRankMaxSalary(e.target.value)}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-bold text-[#b45309]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-[220px]">
+                        <img
+                          src={newRankLogo}
+                          alt="New Rank Logo Preview"
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-xl object-cover border-2 border-[#16a34a] shrink-0 bg-white"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <label className="text-[10.5px] font-bold text-[#3f5949] block mb-1">
+                            Position Crest Logo
+                          </label>
+                          <select
+                            value={newRankLogo}
+                            onChange={(e) => setNewRankLogo(e.target.value)}
+                            className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#cde0d1] bg-white font-semibold"
+                          >
+                            {LOGO_OPTIONS.map((opt) => (
+                              <option key={opt.src} value={opt.src}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const titleTrim = newRankTitle.trim();
+                          if (!titleTrim) {
+                            showToast('Please enter a Position Title first.');
+                            return;
+                          }
+                          const parsedNum = Math.max(
+                            1,
+                            parseInt(newRankNumber, 10) || managementRanks.length + 1
+                          );
+                          const createdRank: ManagementRankRule = {
+                            id: `mod-custom-${Date.now()}`,
+                            rankNumber: parsedNum,
+                            title: titleTrim,
+                            teamSizeLabel:
+                              newRankTeamSize.trim() || '1–100 members (Level 3 team)',
+                            requirementLabel:
+                              newRankReq.trim() || 'Level 1 direct valid invites ≥ 15 members',
+                            ratePerPerson: Math.max(1, parseFloat(newRankRatePerPerson) || 10),
+                            rateLabel: newRankRateLabel.trim() || 'RM 10 / person',
+                            maxSalaryLabel:
+                              newRankMaxSalary.trim() || 'Up to RM 5,000 / month',
+                            minValidReferrals: Math.max(1, parseInt(newRankMinRef, 10) || 15),
+                            logoSrc: newRankLogo,
+                            enabled: true
+                          };
+                          setManagementRanks((prev) =>
+                            [...prev, createdRank].sort((a, b) => a.rankNumber - b.rankNumber)
+                          );
+                          setNewRankTitle('');
+                          setShowAddModRankForm(false);
+                          showToast(`Added Job Position "${titleTrim}" with custom crest!`);
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition"
+                      >
+                        Save New Position
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {managementRanks.map((rank) => (
+                    <div
+                      key={rank.id}
+                      className="border border-[#dce6de] bg-[#f7f9f5] rounded-2xl p-3.5 space-y-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e4ece6] pb-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={rank.logoSrc || LOGOS.goldLaurelBadge}
+                            alt={rank.title}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-xl object-cover border border-[#cde0d1] shrink-0 bg-white"
+                          />
+                          <div className="min-w-0">
+                            <span className="text-[10.5px] font-black text-[#14532d] uppercase">
+                              Rank #{rank.rankNumber}
+                            </span>
+                            <p className="font-extrabold text-[#132a1c] truncate">{rank.title}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id ? { ...r, enabled: !r.enabled } : r
+                                )
+                              )
+                            }
+                            className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap shrink-0 ${
+                              rank.enabled
+                                ? 'bg-[#dcfce7] border-[#86efac] text-[#14532d]'
+                                : 'bg-white border-[#fecaca] text-[#991b1b]'
+                            }`}
+                          >
+                            {rank.enabled ? 'Active ✓' : 'Hidden'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManagementRanks((prev) =>
+                                prev.filter((r) => r.id !== rank.id)
+                              );
+                              showToast(`Deleted position "${rank.title}".`);
+                            }}
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-white border border-[#fecaca] text-[#991b1b] hover:bg-[#fef2f2] text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Rank #{rank.rankNumber} Title
+                          </label>
+                          <input
+                            type="text"
+                            value={rank.title}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id ? { ...r, title: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white font-bold mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Crest Logo
+                          </label>
+                          <select
+                            value={rank.logoSrc || LOGO_OPTIONS[0]?.src || ''}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id ? { ...r, logoSrc: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white font-semibold mt-0.5"
+                          >
+                            {LOGO_OPTIONS.map((opt) => (
+                              <option key={opt.src} value={opt.src}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Min Valid Referrals
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={rank.minValidReferrals}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id
+                                    ? {
+                                        ...r,
+                                        minValidReferrals: Math.max(
+                                          1,
+                                          parseInt(e.target.value, 10) || 1
+                                        )
+                                      }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white font-bold tabular-nums mt-0.5"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Team Size Label
+                          </label>
+                          <input
+                            type="text"
+                            value={rank.teamSizeLabel}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id ? { ...r, teamSizeLabel: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Requirement Label
+                          </label>
+                          <input
+                            type="text"
+                            value={rank.requirementLabel}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id
+                                    ? { ...r, requirementLabel: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Salary Regulation Label
+                          </label>
+                          <input
+                            type="text"
+                            value={rank.rateLabel}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id ? { ...r, rateLabel: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-[#5c7264] block">
+                            Max Monthly Cap
+                          </label>
+                          <input
+                            type="text"
+                            value={rank.maxSalaryLabel}
+                            onChange={(e) =>
+                              setManagementRanks((prev) =>
+                                prev.map((r) =>
+                                  r.id === rank.id
+                                    ? { ...r, maxSalaryLabel: e.target.value }
+                                    : r
+                                )
+                              )
+                            }
+                            className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-[#cde0d1] bg-white font-bold text-[#b45309] mt-0.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ==================== TAB 5: FRONTEND CMS ==================== */}
         {activeTab === 'cms' && (

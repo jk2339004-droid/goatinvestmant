@@ -28,7 +28,13 @@ import {
   CreditCard,
   CheckCircle2,
   UserCheck,
-  LogOut
+  LogOut,
+  Banknote,
+  Ticket,
+  Gift,
+  TrendingUp,
+  BarChart2,
+  Coins
 } from 'lucide-react';
 import {
   QuickActionIcon,
@@ -39,13 +45,16 @@ import {
   BottomNav2DIcon,
   WalletStat2DIcon,
   Payment2DIcon,
-  DailyTaskGoatMedallion2D
+  DailyTaskGoatMedallion2D,
+  CashMoneyLogo2D,
+  MagicGiftBox2D
 } from './components/Illustrations';
 import { RealGoatHerdShowcase } from './components/RealGoatHerdShowcase';
 import { HeroFarmSlider } from './components/HeroFarmSlider';
 import { AdminPanel } from './components/AdminPanel';
 import { PaymentProcessPage } from './components/PaymentProcessPage';
 import { AuthScreen } from './components/AuthScreen';
+import { DailyLuckJobModal } from './components/DailyLuckJobModal';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   LOGOS,
@@ -61,6 +70,10 @@ import {
   UserProfile,
   BoundPaymentAccount,
   ManagedUser,
+  CashCodeItem,
+  ModeratorApplication,
+  ManagementRankRule,
+  PlanUpgradeReturnRecord,
   DEFAULT_SITE_CONFIG,
   DEFAULT_GATEWAYS,
   DEFAULT_TIERS,
@@ -68,7 +81,9 @@ import {
   DEFAULT_SUPPORT_MESSAGES,
   DEFAULT_WITHDRAWAL_INSTRUCTIONS,
   DEFAULT_USER_PROFILE,
-  DEFAULT_MANAGED_USERS
+  DEFAULT_MANAGED_USERS,
+  DEFAULT_CASH_CODES,
+  DEFAULT_MANAGEMENT_RANKS
 } from './types/rgf';
 
 const STORAGE_KEY = 'rgf_royal_goat_farm_state_v2';
@@ -80,7 +95,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 6;
+const TIER_ART_VERSION = 7;
 
 function getTodayDateKey(): string {
   const now = new Date();
@@ -97,6 +112,10 @@ interface PersistedAppState {
   ranchTasks: RanchTaskItem[];
   requests: DepositWithdrawRequest[];
   supportMessages: SupportChatMessage[];
+  cashCodes: CashCodeItem[];
+  moderatorApplications: ModeratorApplication[];
+  managementRanks: ManagementRankRule[];
+  planUpgradeReturns: PlanUpgradeReturnRecord[];
   hasDeposited: boolean;
   activePlanId: string | null;
   walletBalance: number;
@@ -126,6 +145,10 @@ function loadInitialState(): PersistedAppState {
     ranchTasks: DEFAULT_RANCH_TASKS,
     requests: [],
     supportMessages: DEFAULT_SUPPORT_MESSAGES,
+    cashCodes: DEFAULT_CASH_CODES,
+    moderatorApplications: [],
+    managementRanks: DEFAULT_MANAGEMENT_RANKS,
+    planUpgradeReturns: [],
     hasDeposited: false,
     activePlanId: null,
     walletBalance: 0,
@@ -220,6 +243,23 @@ function loadInitialState(): PersistedAppState {
         Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
           ? parsed.supportMessages
           : DEFAULT_SUPPORT_MESSAGES,
+      cashCodes: Array.isArray(parsed.cashCodes) ? parsed.cashCodes : DEFAULT_CASH_CODES,
+      moderatorApplications: Array.isArray(parsed.moderatorApplications)
+        ? parsed.moderatorApplications
+        : [],
+      managementRanks:
+        Array.isArray(parsed.managementRanks) && parsed.managementRanks.length > 0
+          ? parsed.managementRanks.map((rank) => {
+              const defRank = DEFAULT_MANAGEMENT_RANKS.find((d) => d.id === rank.id);
+              return {
+                ...rank,
+                logoSrc: rank.logoSrc || defRank?.logoSrc || LOGOS.goldLaurelBadge
+              };
+            })
+          : DEFAULT_MANAGEMENT_RANKS,
+      planUpgradeReturns: Array.isArray(parsed.planUpgradeReturns)
+        ? parsed.planUpgradeReturns
+        : [],
       workRecords: Array.isArray(parsed.workRecords) ? parsed.workRecords : [],
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
       feedingRoundsDone: isNewDay ? 0 : (parsed.feedingRoundsDone ?? 0),
@@ -251,7 +291,7 @@ function loadInitialState(): PersistedAppState {
 
 export default function App() {
   const [initialState] = useState<PersistedAppState>(() => loadInitialState());
-  const { isInstallable, isInstalled, isIOS, install: triggerPwaInstall } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isInIframe, install: triggerPwaInstall } = usePWAInstall();
   const isOnline = useOnlineStatus();
 
   const [screen, setScreen] = useState<ScreenView>('home');
@@ -266,6 +306,22 @@ export default function App() {
   const [supportMessages, setSupportMessages] = useState<SupportChatMessage[]>(
     initialState.supportMessages
   );
+  const [cashCodes, setCashCodes] = useState<CashCodeItem[]>(initialState.cashCodes);
+  const [moderatorApplications, setModeratorApplications] = useState<ModeratorApplication[]>(
+    initialState.moderatorApplications
+  );
+  const [managementRanks, setManagementRanks] = useState<ManagementRankRule[]>(
+    initialState.managementRanks
+  );
+  const [planUpgradeReturns, setPlanUpgradeReturns] = useState<PlanUpgradeReturnRecord[]>(
+    initialState.planUpgradeReturns
+  );
+  const [cashCodeInput, setCashCodeInput] = useState<string>('');
+  const [cashCodeFeedback, setCashCodeFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    bonus?: number;
+  } | null>(null);
   const [userChatInput, setUserChatInput] = useState<string>('');
   const chatEndRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -284,6 +340,7 @@ export default function App() {
   );
   const [checkedInToday, setCheckedInToday] = useState<boolean>(initialState.checkedInToday);
   const [checkInStreak, setCheckInStreak] = useState<number>(initialState.checkInStreak);
+  const [lastLuckBonus, setLastLuckBonus] = useState<number | null>(null);
   const [lastTaskDate, setLastTaskDate] = useState<string>(initialState.lastTaskDate);
 
   // Admin Domain Portal & Email/Password Gate (/admin or #admin only)
@@ -358,7 +415,7 @@ export default function App() {
   const [activeModal, setActiveModal] = useState<
     | null
     | 'checkin'
-    | 'event'
+    | 'cashcode'
     | 'about'
     | 'referral'
     | 'download'
@@ -389,6 +446,10 @@ export default function App() {
         ranchTasks,
         requests,
         supportMessages,
+        cashCodes,
+        moderatorApplications,
+        managementRanks,
+        planUpgradeReturns,
         hasDeposited,
         activePlanId,
         walletBalance,
@@ -419,6 +480,10 @@ export default function App() {
     ranchTasks,
     requests,
     supportMessages,
+    cashCodes,
+    moderatorApplications,
+    managementRanks,
+    planUpgradeReturns,
     hasDeposited,
     activePlanId,
     walletBalance,
@@ -533,6 +598,15 @@ export default function App() {
           }
           if (Array.isArray(parsed.requests)) {
             setRequests(parsed.requests);
+          }
+          if (Array.isArray(parsed.cashCodes)) {
+            setCashCodes(parsed.cashCodes);
+          }
+          if (Array.isArray(parsed.moderatorApplications)) {
+            setModeratorApplications(parsed.moderatorApplications);
+          }
+          if (Array.isArray(parsed.managementRanks)) {
+            setManagementRanks(parsed.managementRanks);
           }
         } catch {
           // ignore malformed sync
@@ -1008,22 +1082,27 @@ export default function App() {
     );
   };
 
-  const handleDailyCheckIn = () => {
+  const handleDailyCheckIn = (prizeAmount?: number) => {
     if (siteConfig.requirePlanForTasks && (!hasDeposited || !activePlan)) {
       showToast(
         !hasDeposited
-          ? 'Deposit required first to unlock daily subsidy check-in.'
-          : 'Activate a Ranch plan first to claim daily subsidy.'
+          ? 'Deposit or activate a Job Position first to spin Daily Try Luck.'
+          : 'Activate a Job Position first to claim Daily Try Luck bonus.'
       );
       return;
     }
     if (checkedInToday) {
-      showToast('Already checked in today!');
+      showToast('Already spun Daily Try Luck today!');
       return;
     }
-    const bonus = siteConfig.dailyCheckInBonus;
+    const bonus =
+      typeof prizeAmount === 'number' && prizeAmount > 0
+        ? Number(prizeAmount.toFixed(2))
+        : siteConfig.dailyCheckInBonus;
+    const cycleDay = (checkInStreak % 30) + 1;
     setCheckedInToday(true);
     setCheckInStreak((s) => s + 1);
+    setLastLuckBonus(bonus);
     setWalletBalance((prev) => Number((prev + bonus).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
     setTransactions((prev) => [
@@ -1031,14 +1110,26 @@ export default function App() {
         id: String(Date.now()),
         type: 'Task Reward',
         amount: bonus,
-        method: 'Daily Goat Feed Subsidy',
+        method: `Daily Try Luck · Day ${cycleDay}/30 Spin Bonus`,
         date: 'Today',
         status: 'Approved'
       },
       ...prev
     ]);
-    setActiveModal(null);
-    showToast(`Check-in complete! RM ${bonus.toFixed(2)} goat feed subsidy credited.`);
+    showToast(`Day ${cycleDay}/30 Lucky Spin! RM ${bonus.toFixed(2)} credited to your Wallet.`);
+  };
+
+  const computeOldPlanCloseReturn = (oldPlan: InvestmentTier, unclaimedProfitToday: number) => {
+    const fixedOverride =
+      typeof oldPlan.closeReturnBonus === 'number' && oldPlan.closeReturnBonus > 0
+        ? oldPlan.closeReturnBonus
+        : null;
+    if (fixedOverride !== null) {
+      return Number(fixedOverride.toFixed(2));
+    }
+    const pct = siteConfig.planCloseReturnPercent ?? 100;
+    const capitalReturn = (oldPlan.minAmount * pct) / 100;
+    return Number(Math.max(0, capitalReturn + unclaimedProfitToday).toFixed(2));
   };
 
   const activateOrAutoBuyTier = (tier: InvestmentTier) => {
@@ -1048,30 +1139,108 @@ export default function App() {
       return;
     }
 
+    const oldPlan = activePlanId ? tiers.find((t) => t.id === activePlanId) || null : null;
+    const isSwitchingPlan = Boolean(oldPlan && oldPlan.id !== tier.id);
+    const oldDailyCap = oldPlan ? Number((oldPlan.maxRounds * oldPlan.taskReward).toFixed(2)) : 0;
+    const oldUnclaimedProfit =
+      oldPlan && oldPlan.minAmount > 0
+        ? Math.max(0, Number((oldDailyCap - todayTaskIncome).toFixed(2)))
+        : 0;
+    const closeReturnAmount =
+      isSwitchingPlan && oldPlan && (oldPlan.minAmount > 0 || (oldPlan.closeReturnBonus ?? 0) > 0)
+        ? computeOldPlanCloseReturn(oldPlan, oldUnclaimedProfit)
+        : 0;
+    const isAutoReturn = siteConfig.planCloseAutoReturnEnabled !== false;
+    const nowLabel = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
     setSelectedTierId(tier.id);
-    if (tier.minAmount > 0) {
-      setWalletBalance((prev) => Number((prev - tier.minAmount).toFixed(2)));
-      setLivestockValue((prev) => Number((prev + tier.minAmount).toFixed(2)));
+
+    const balanceDelta =
+      (closeReturnAmount > 0 && isAutoReturn ? closeReturnAmount : 0) - tier.minAmount;
+    if (balanceDelta !== 0) {
+      setWalletBalance((prev) => Number(Math.max(0, prev + balanceDelta).toFixed(2)));
     }
+    if (closeReturnAmount > 0 && isAutoReturn) {
+      setTotalEarnings((prev) => Number((prev + closeReturnAmount).toFixed(2)));
+    }
+
+    setLivestockValue((prev) =>
+      Number(Math.max(0, prev - (oldPlan?.minAmount || 0) + tier.minAmount).toFixed(2))
+    );
     setHasDeposited(true);
     setActivePlanId(tier.id);
     setFeedingRoundsDone(0);
     setTodayTaskIncome(0);
     setEarningsClaimedToday(false);
 
-    setTransactions((prev) => [
+    const newTxList: WalletTransaction[] = [
       {
-        id: String(Date.now()),
+        id: `INV-${Date.now()}`,
         type: 'Investment',
         amount: tier.minAmount,
         method: tier.name,
         date: 'Just now',
-        status: 'Approved'
-      },
-      ...prev
-    ]);
+        status: 'Approved',
+        reference: isSwitchingPlan && oldPlan ? `Closed ${oldPlan.name}` : undefined
+      }
+    ];
+
+    if (isSwitchingPlan && oldPlan && closeReturnAmount > 0) {
+      const returnRecordId = `PCR-${Date.now()}`;
+      const returnRecord: PlanUpgradeReturnRecord = {
+        id: returnRecordId,
+        userId: userProfile.memberId,
+        fullName: userProfile.fullName,
+        oldPlanId: oldPlan.id,
+        oldPlanName: oldPlan.name,
+        oldPlanAmount: oldPlan.minAmount,
+        unclaimedProfit: oldUnclaimedProfit,
+        newPlanId: tier.id,
+        newPlanName: tier.name,
+        returnAmount: closeReturnAmount,
+        status: isAutoReturn ? 'auto-returned' : 'pending',
+        mode: isAutoReturn ? 'auto' : 'admin',
+        note: isAutoReturn
+          ? `Auto-returned on closing ${oldPlan.name} -> ${tier.name}`
+          : `Pending Admin release after closing ${oldPlan.name} -> ${tier.name}`,
+        createdAt: nowLabel,
+        processedAt: isAutoReturn ? nowLabel : undefined
+      };
+      setPlanUpgradeReturns((prev) => [returnRecord, ...prev]);
+
+      newTxList.unshift({
+        id: returnRecordId,
+        type: 'Plan Close Return',
+        amount: closeReturnAmount,
+        method: `${oldPlan.name} Closed`,
+        date: 'Just now',
+        status: isAutoReturn ? 'Approved' : 'Pending',
+        reference: returnRecordId
+      });
+    }
+
+    setTransactions((prev) => [...newTxList, ...prev]);
     setActiveModal(null);
-    showToast(`${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.`);
+
+    if (isSwitchingPlan && oldPlan && closeReturnAmount > 0) {
+      if (isAutoReturn) {
+        showToast(
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus auto-credited & ${tier.name} activated.`
+        );
+      } else {
+        showToast(
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus sent to Admin. ${tier.name} is now active.`
+        );
+      }
+    } else {
+      showToast(
+        `${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.`
+      );
+    }
   };
 
   const handlePlanCardClick = (tier: InvestmentTier) => {
@@ -1080,8 +1249,10 @@ export default function App() {
       setActiveModal('planDetails');
       return;
     }
-    // Paid plan with sufficient balance auto-purchases immediately; otherwise show Plan Details only
-    if (tier.minAmount > 0 && walletBalance >= tier.minAmount) {
+    const currentlyActivePlan = activePlanId ? tiers.find((t) => t.id === activePlanId) || null : null;
+    const isSwitchingPaidPlan = Boolean(currentlyActivePlan && currentlyActivePlan.minAmount > 0);
+    // If switching from an active paid plan, show Plan Details with Old Plan Close Return summary first
+    if (!isSwitchingPaidPlan && tier.minAmount > 0 && walletBalance >= tier.minAmount) {
       activateOrAutoBuyTier(tier);
       return;
     }
@@ -1660,12 +1831,507 @@ export default function App() {
     showToast('Reset daily feeding rounds & Working Hall task progress.');
   };
 
+  const handleRedeemCashCode = (rawCode: string) => {
+    const normalized = rawCode.trim().toUpperCase();
+    if (!normalized) {
+      setCashCodeFeedback({
+        ok: false,
+        message: 'Please enter a valid Cash Code from RGF Admin.'
+      });
+      return;
+    }
+    const target = cashCodes.find((c) => c.code.trim().toUpperCase() === normalized);
+    if (!target) {
+      setCashCodeFeedback({
+        ok: false,
+        message: `Cash Code "${normalized}" not found. Verify the code and try again.`
+      });
+      return;
+    }
+    if (!target.enabled) {
+      setCashCodeFeedback({
+        ok: false,
+        message: `Cash Code "${target.code}" is currently paused by RGF Admin.`
+      });
+      return;
+    }
+    if (target.usedCount >= target.maxUses) {
+      setCashCodeFeedback({
+        ok: false,
+        message: `Cash Code "${target.code}" has reached its maximum claim limit (${target.maxUses}).`
+      });
+      return;
+    }
+    if (target.redeemedByUserIds.includes(userProfile.memberId)) {
+      setCashCodeFeedback({
+        ok: false,
+        message: `You already redeemed "${target.code}" on account ${userProfile.memberId}.`
+      });
+      return;
+    }
+
+    const bonus = Number(target.bonusAmount.toFixed(2));
+    setCashCodes((prev) =>
+      prev.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              usedCount: item.usedCount + 1,
+              redeemedByUserIds: [...item.redeemedByUserIds, userProfile.memberId]
+            }
+          : item
+      )
+    );
+    setWalletBalance((prev) => Number((prev + bonus).toFixed(2)));
+    setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
+    setTransactions((prev) => [
+      {
+        id: `CASH-${Date.now()}`,
+        type: 'Cash Code Bonus',
+        amount: bonus,
+        method: `Cash Code (${target.code})`,
+        date: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+        status: 'Approved',
+        reference: target.code
+      },
+      ...prev
+    ]);
+    setCashCodeInput('');
+    setCashCodeFeedback({
+      ok: true,
+      message: `RM ${bonus.toFixed(2)} Cash Code bonus credited directly to your Wallet!`,
+      bonus
+    });
+    showToast(`Redeemed ${target.code}! +RM ${bonus.toFixed(2)} added to Wallet.`);
+  };
+
+  const handleAdminCreateCashCode = (input: {
+    code: string;
+    bonusAmount: number;
+    maxUses: number;
+    note?: string;
+  }): boolean => {
+    const cleanCode = input.code.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanCode || cleanCode.length < 3) {
+      showToast('Cash Code must be at least 3 characters.');
+      return false;
+    }
+    if (cashCodes.some((c) => c.code.toUpperCase() === cleanCode)) {
+      showToast(`Cash Code "${cleanCode}" already exists.`);
+      return false;
+    }
+    const bonus = Number(input.bonusAmount);
+    const maxUses = Math.max(1, Math.floor(Number(input.maxUses) || 1));
+    if (!Number.isFinite(bonus) || bonus <= 0) {
+      showToast('Enter a valid RM bonus amount above 0.');
+      return false;
+    }
+    const newItem: CashCodeItem = {
+      id: `cash-${Date.now()}`,
+      code: cleanCode,
+      bonusAmount: Number(bonus.toFixed(2)),
+      maxUses,
+      usedCount: 0,
+      redeemedByUserIds: [],
+      enabled: true,
+      note: input.note?.trim() || undefined,
+      createdAt: new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    };
+    setCashCodes((prev) => [newItem, ...prev]);
+    showToast(`Generated Cash Code ${cleanCode} (+RM ${newItem.bonusAmount.toFixed(2)}).`);
+    return true;
+  };
+
+  const handleAdminToggleCashCode = (id: string) => {
+    setCashCodes((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item))
+    );
+    showToast('Updated Cash Code status.');
+  };
+
+  const handleAdminDeleteCashCode = (id: string) => {
+    setCashCodes((prev) => prev.filter((item) => item.id !== id));
+    showToast('Cash Code removed.');
+  };
+
+  const handleSubmitModeratorApplication = (input: {
+    targetRankId: string;
+    targetRankTitle: string;
+    contactHandle: string;
+    experienceNote: string;
+  }): boolean => {
+    if (siteConfig.moderatorApplicationsEnabled === false) {
+      showToast('Online Moderator applications are currently paused by RGF Admin.');
+      return false;
+    }
+    const minRef = siteConfig.moderatorMinReferrals ?? 15;
+    const activeMember = managedUsers.find((u) => u.id === userProfile.memberId);
+    const validReferralsCount = activeMember?.validReferralsCount ?? 0;
+    const teamSizeCount = activeMember?.teamSizeCount ?? validReferralsCount;
+
+    if (validReferralsCount < minRef) {
+      showToast(`Need at least ${minRef} valid direct referrals to apply (you have ${validReferralsCount}).`);
+      return false;
+    }
+    const hasPending = moderatorApplications.some(
+      (app) => app.userId === userProfile.memberId && app.status === 'pending'
+    );
+    if (hasPending) {
+      showToast('You already have a pending Moderator application under Admin review.');
+      return false;
+    }
+    const cleanContact = input.contactHandle.trim();
+    if (cleanContact.length < 4) {
+      showToast('Enter a valid WhatsApp or Telegram contact for RGF HR interview.');
+      return false;
+    }
+
+    const newApp: ModeratorApplication = {
+      id: `MOD-${Date.now()}`,
+      userId: userProfile.memberId,
+      fullName: userProfile.fullName,
+      phone: userProfile.phone,
+      email: userProfile.email,
+      contactHandle: cleanContact,
+      targetRankId: input.targetRankId,
+      targetRankTitle: input.targetRankTitle,
+      validReferralsCount,
+      teamSizeCount,
+      experienceNote: input.experienceNote.trim(),
+      status: 'pending',
+      appliedAt: new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    };
+
+    setModeratorApplications((prev) => [newApp, ...prev]);
+    showToast(`Online Moderator application (${input.targetRankTitle}) submitted to RGF Admin!`);
+    return true;
+  };
+
+  const handleAdminUpdateUserReferrals = (
+    userId: string,
+    validReferralsCount: number,
+    teamSizeCount: number,
+    managementRole?: string | null
+  ) => {
+    const cleanRef = Math.max(0, Math.floor(validReferralsCount || 0));
+    const cleanTeam = Math.max(cleanRef, Math.floor(teamSizeCount || 0));
+    setManagedUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        return {
+          ...u,
+          validReferralsCount: cleanRef,
+          teamSizeCount: cleanTeam,
+          managementRole: managementRole === undefined ? u.managementRole : managementRole
+        };
+      })
+    );
+    showToast(`Updated ${userId}: ${cleanRef} valid referrals · Team ${cleanTeam}.`);
+  };
+
+  const handleAdminPayModeratorSalary = (userId: string, amount: number, roleLabel: string) => {
+    const cleanAmount = Number(Number(amount || 0).toFixed(2));
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      showToast('Enter a valid RM salary amount above 0.');
+      return;
+    }
+    const cleanRole = roleLabel.trim() || 'Online Moderator';
+    setManagedUsers((prev) =>
+      prev.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              walletBalance: Number((u.walletBalance + cleanAmount).toFixed(2)),
+              totalEarnings: Number((u.totalEarnings + cleanAmount).toFixed(2))
+            }
+          : u
+      )
+    );
+    if (userId === userProfile.memberId && !activeUserDeleted) {
+      setWalletBalance((prev) => Number((prev + cleanAmount).toFixed(2)));
+      setTotalEarnings((prev) => Number((prev + cleanAmount).toFixed(2)));
+      setHasDeposited(true);
+      setTransactions((prev) => [
+        {
+          id: `MODSAL-${Date.now()}`,
+          type: 'Moderator Salary',
+          amount: cleanAmount,
+          method: `${cleanRole} Monthly Salary`,
+          date: new Date().toLocaleDateString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+          }),
+          status: 'Approved',
+          reference: cleanRole
+        },
+        ...prev
+      ]);
+    }
+    showToast(`Paid RM ${cleanAmount.toFixed(2)} Moderator Salary to ${userId}.`);
+  };
+
+  const handleAdminReviewModeratorApp = (
+    appId: string,
+    decision: 'approved' | 'rejected' | 'revoked',
+    remark?: string,
+    bonusAmount?: number
+  ) => {
+    const targetApp = moderatorApplications.find((a) => a.id === appId);
+    if (!targetApp) return;
+
+    const cleanRemark = remark?.trim() || undefined;
+    const cleanBonus = Math.max(0, Number(Number(bonusAmount || 0).toFixed(2)));
+    const reviewedDate = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
+    setModeratorApplications((prev) =>
+      prev.map((app) =>
+        app.id === appId
+          ? {
+              ...app,
+              status: decision,
+              adminRemark: cleanRemark,
+              assignedSalary: decision === 'approved' && cleanBonus > 0 ? cleanBonus : app.assignedSalary,
+              reviewedAt: reviewedDate
+            }
+          : app
+      )
+    );
+
+    if (decision === 'approved') {
+      setManagedUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== targetApp.userId) return u;
+          return {
+            ...u,
+            managementRole: targetApp.targetRankTitle,
+            walletBalance:
+              cleanBonus > 0 ? Number((u.walletBalance + cleanBonus).toFixed(2)) : u.walletBalance,
+            totalEarnings:
+              cleanBonus > 0 ? Number((u.totalEarnings + cleanBonus).toFixed(2)) : u.totalEarnings
+          };
+        })
+      );
+      if (cleanBonus > 0 && targetApp.userId === userProfile.memberId && !activeUserDeleted) {
+        setWalletBalance((prev) => Number((prev + cleanBonus).toFixed(2)));
+        setTotalEarnings((prev) => Number((prev + cleanBonus).toFixed(2)));
+        setHasDeposited(true);
+        setTransactions((prev) => [
+          {
+            id: `MODAPP-${Date.now()}`,
+            type: 'Moderator Salary',
+            amount: cleanBonus,
+            method: `${targetApp.targetRankTitle} Welcome Stipend`,
+            date: reviewedDate,
+            status: 'Approved',
+            reference: targetApp.id
+          },
+          ...prev
+        ]);
+      }
+      showToast(
+        `Approved ${targetApp.fullName} as ${targetApp.targetRankTitle}${
+          cleanBonus > 0 ? ` (+RM ${cleanBonus.toFixed(2)})` : ''
+        }.`
+      );
+    } else if (decision === 'revoked') {
+      setManagedUsers((prev) =>
+        prev.map((u) => (u.id === targetApp.userId ? { ...u, managementRole: null } : u))
+      );
+      showToast(`Revoked Moderator position for ${targetApp.userId}.`);
+    } else {
+      showToast(`Rejected Moderator application ${targetApp.id}.`);
+    }
+  };
+
+  const handleAdminDeleteModeratorApp = (appId: string) => {
+    setModeratorApplications((prev) => prev.filter((a) => a.id !== appId));
+    showToast('Moderator application record removed.');
+  };
+
+  const handleAdminProcessPlanReturn = (
+    returnId: string,
+    decision: 'returned' | 'rejected',
+    customAmount?: number,
+    note?: string
+  ) => {
+    const target = planUpgradeReturns.find((r) => r.id === returnId);
+    if (!target || target.status !== 'pending') return;
+
+    const finalAmount =
+      customAmount !== undefined && Number.isFinite(customAmount) && customAmount >= 0
+        ? Number(customAmount.toFixed(2))
+        : target.returnAmount;
+    const processedDate = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+    const cleanNote = note?.trim() || target.note;
+
+    setPlanUpgradeReturns((prev) =>
+      prev.map((item) =>
+        item.id === returnId
+          ? {
+              ...item,
+              returnAmount: finalAmount,
+              status: decision,
+              mode: 'admin',
+              note: cleanNote,
+              processedAt: processedDate
+            }
+          : item
+      )
+    );
+
+    if (decision === 'returned') {
+      if (finalAmount > 0) {
+        setManagedUsers((prev) =>
+          prev.map((u) =>
+            u.id === target.userId
+              ? {
+                  ...u,
+                  walletBalance: Number((u.walletBalance + finalAmount).toFixed(2)),
+                  totalEarnings: Number((u.totalEarnings + finalAmount).toFixed(2))
+                }
+              : u
+          )
+        );
+        if (target.userId === userProfile.memberId && !activeUserDeleted) {
+          setWalletBalance((prev) => Number((prev + finalAmount).toFixed(2)));
+          setTotalEarnings((prev) => Number((prev + finalAmount).toFixed(2)));
+          setTransactions((prev) => {
+            const hasTx = prev.some((tx) => tx.id === target.id || tx.reference === target.id);
+            if (hasTx) {
+              return prev.map((tx) =>
+                tx.id === target.id || tx.reference === target.id
+                  ? { ...tx, amount: finalAmount, status: 'Approved' as const }
+                  : tx
+              );
+            }
+            return [
+              {
+                id: target.id,
+                type: 'Plan Close Return' as const,
+                amount: finalAmount,
+                method: `${target.oldPlanName} Closed (Admin Return)`,
+                date: processedDate,
+                status: 'Approved' as const,
+                reference: target.id
+              },
+              ...prev
+            ];
+          });
+        }
+      }
+      showToast(`Returned RM ${finalAmount.toFixed(2)} plan close bonus to ${target.fullName}.`);
+    } else {
+      if (target.userId === userProfile.memberId && !activeUserDeleted) {
+        setTransactions((prev) =>
+          prev.map((tx) =>
+            tx.id === target.id || tx.reference === target.id
+              ? { ...tx, status: 'Rejected' as const }
+              : tx
+          )
+        );
+      }
+      showToast(`Rejected plan close return ${target.id}.`);
+    }
+  };
+
+  const handleAdminManualPlanCloseBonus = (userId: string, amount: number, note?: string) => {
+    const cleanAmount = Number(Number(amount || 0).toFixed(2));
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      showToast('Enter a valid positive RM return bonus amount.');
+      return;
+    }
+    const targetUser = managedUsers.find((u) => u.id === userId);
+    if (!targetUser) {
+      showToast('Selected member not found.');
+      return;
+    }
+    const currentPlan = targetUser.activePlanId
+      ? tiers.find((t) => t.id === targetUser.activePlanId) || null
+      : null;
+    const processedDate = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+    const recordId = `PCR-ADM-${Date.now()}`;
+    const cleanNote = note?.trim() || 'Admin Plan Close Return Bonus';
+
+    setManagedUsers((prev) =>
+      prev.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              walletBalance: Number((u.walletBalance + cleanAmount).toFixed(2)),
+              totalEarnings: Number((u.totalEarnings + cleanAmount).toFixed(2))
+            }
+          : u
+      )
+    );
+
+    if (userId === userProfile.memberId && !activeUserDeleted) {
+      setWalletBalance((prev) => Number((prev + cleanAmount).toFixed(2)));
+      setTotalEarnings((prev) => Number((prev + cleanAmount).toFixed(2)));
+      setHasDeposited(true);
+      setTransactions((prev) => [
+        {
+          id: recordId,
+          type: 'Plan Close Return',
+          amount: cleanAmount,
+          method: cleanNote,
+          date: processedDate,
+          status: 'Approved',
+          reference: recordId
+        },
+        ...prev
+      ]);
+    }
+
+    const record: PlanUpgradeReturnRecord = {
+      id: recordId,
+      userId: targetUser.id,
+      fullName: targetUser.fullName,
+      oldPlanId: 'manual-close',
+      oldPlanName: cleanNote,
+      oldPlanAmount: 0,
+      unclaimedProfit: 0,
+      newPlanId: currentPlan?.id || 'active',
+      newPlanName: currentPlan?.name || 'Active Package',
+      returnAmount: cleanAmount,
+      status: 'returned',
+      mode: 'admin',
+      note: cleanNote,
+      createdAt: processedDate,
+      processedAt: processedDate
+    };
+    setPlanUpgradeReturns((prev) => [record, ...prev]);
+    showToast(`Sent RM ${cleanAmount.toFixed(2)} Plan Close Return Bonus to ${targetUser.fullName}.`);
+  };
+
   const handleResetAllDefaults = () => {
     setSiteConfig(DEFAULT_SITE_CONFIG);
     setGateways(DEFAULT_GATEWAYS);
     setTiers(DEFAULT_TIERS);
     setRanchTasks(DEFAULT_RANCH_TASKS);
-    showToast('All CMS text, gateways, plans, and tasks reset to defaults.');
+    setCashCodes(DEFAULT_CASH_CODES);
+    setManagementRanks(DEFAULT_MANAGEMENT_RANKS);
+    showToast('All CMS text, gateways, plans, tasks, cash codes, and rank rules reset to defaults.');
   };
 
   const exitAdminUrl = () => {
@@ -1972,6 +2638,20 @@ export default function App() {
           onAdminDeleteUser={handleAdminDeleteUser}
           onAdminCreateUser={handleAdminCreateUser}
           onAdminSwitchActiveUser={handleAdminSwitchActiveUser}
+          cashCodes={cashCodes}
+          onAdminCreateCashCode={handleAdminCreateCashCode}
+          onAdminToggleCashCode={handleAdminToggleCashCode}
+          onAdminDeleteCashCode={handleAdminDeleteCashCode}
+          moderatorApplications={moderatorApplications}
+          managementRanks={managementRanks}
+          setManagementRanks={setManagementRanks}
+          onAdminUpdateUserReferrals={handleAdminUpdateUserReferrals}
+          onAdminReviewModeratorApp={handleAdminReviewModeratorApp}
+          onAdminPayModeratorSalary={handleAdminPayModeratorSalary}
+          onAdminDeleteModeratorApp={handleAdminDeleteModeratorApp}
+          planUpgradeReturns={planUpgradeReturns}
+          onAdminProcessPlanReturn={handleAdminProcessPlanReturn}
+          onAdminManualPlanCloseBonus={handleAdminManualPlanCloseBonus}
           onClose={() => {
             setAdminOpen(false);
             exitAdminUrl();
@@ -2252,43 +2932,42 @@ export default function App() {
 
                 <button
                   onClick={() => setActiveModal('checkin')}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-b from-[#fefce8] via-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#eab308] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
-                  <span className="h-[72px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform">
                     <QuickActionIcon type="checkin" />
+                    <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
+                  </div>
+                  <span className="text-[11px] font-extrabold text-[#14532d] mt-1 leading-tight">
+                    Daily Try Luck +Job
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
-                    Daily Check-In
-                  </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
-                    Subsidy &amp; Feed Check
+                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
+                    My Position &amp; Luck
                   </span>
                 </button>
 
                 <button
-                  onClick={() => setActiveModal('event')}
-                  className="relative overflow-hidden bg-white border border-[#cde0d1] border-b-[3px] hover:border-[#eab308] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  onClick={() => {
+                    setCashCodeFeedback(null);
+                    setActiveModal('cashcode');
+                  }}
+                  className="relative overflow-hidden bg-gradient-to-b from-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
-                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden animate-float-gentle group-hover:scale-105 transition-transform">
-                    <img
-                      src={LOGOS.brightCrownCrest}
-                      alt="Event Zone Royal Goat Farm"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain scale-[1.16]"
-                    />
+                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform">
+                    <CashMoneyLogo2D size="sm" />
                     <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
                   </div>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
-                    Event Zone
+                  <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
+                    Cash Code
                   </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
-                    Royal Goat Auctions
+                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
+                    Redeem Cash Bonus
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveModal('about')}
-                  className="relative overflow-hidden bg-white border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
                   <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden animate-float-gentle group-hover:scale-105 transition-transform">
                     <img
@@ -2302,14 +2981,14 @@ export default function App() {
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
                     About Us
                   </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
+                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
                     RGF Heritage &amp; Licence
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveModal('referral')}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
                   <span className="transition-transform duration-200 group-hover:scale-105">
                     <QuickActionIcon type="team" />
@@ -2317,23 +2996,37 @@ export default function App() {
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
                     Team &amp; Referral
                   </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
+                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
                     Referral &amp; Reward
                   </span>
                 </button>
 
                 <button
                   onClick={handleDownloadAppClick}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
-                  <span className="transition-transform duration-200 group-hover:scale-105">
-                    <QuickActionIcon type="download" />
+                  <div className="relative w-full h-[72px] flex items-center justify-center">
+                    <div className="relative w-[58px] h-[58px] rounded-2xl border-2 border-[#16a34a] bg-white shadow-sm overflow-hidden group-hover:scale-105 transition-transform duration-200">
+                      <img
+                        src="/pwa-192x192.png"
+                        alt="Download Our App"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute inset-y-0 w-7 bg-white/30 animate-shine-sweep pointer-events-none" />
+                    </div>
+                    <span className="absolute bottom-0.5 right-3 w-6 h-6 rounded-full bg-[#16a34a] border-2 border-white text-white flex items-center justify-center shadow-sm">
+                      {isInstalled ? (
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                      )}
+                    </span>
+                  </div>
+                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
+                    Download Our App
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
-                    Download App
-                  </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
-                    {isInstalled ? 'PWA Installed ✓' : 'Install RGF PWA'}
+                  <span className="text-[9.5px] text-[#15803d] font-bold mt-0.5 leading-tight">
+                    {isInstalled ? 'PWA Installed ✓' : 'Install Official PWA'}
                   </span>
                 </button>
 
@@ -2342,7 +3035,7 @@ export default function App() {
                     handleMarkSupportReadByUser();
                     setActiveModal('help');
                   }}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
                   {userUnreadSupportCount > 0 && (
                     <span className="absolute top-2 right-2 bg-[#ef4444] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
@@ -2355,14 +3048,14 @@ export default function App() {
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
                     Help Center
                   </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
+                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
                     24/7 Live Support
                   </span>
                 </button>
 
                 <button
                   onClick={() => navigateTo('profile')}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f6fbf7] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
                 >
                   <span className="transition-transform duration-200 group-hover:scale-105">
                     <QuickActionIcon type="profile" />
@@ -2370,7 +3063,7 @@ export default function App() {
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
                     My Account
                   </span>
-                  <span className="text-[9.5px] text-[#5c7264] mt-0.5 leading-tight">
+                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
                     Profile &amp; Bind
                   </span>
                 </button>
@@ -2904,6 +3597,35 @@ export default function App() {
               </div>
 
               <div className="px-4 space-y-3.5">
+                {/* BANNER 1 (ABOVE PLAN CARDS): RG Digital Farm Story & Dairy Plans Banner */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#166534]/50 shadow-sm bg-[#0f3d21]">
+                  <div className="relative h-32 w-full">
+                    <img
+                      src={LOGOS.digitalFarmPanorama}
+                      alt="RGF Digital Farm Plans Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/92 via-[#052e16]/40 to-transparent" />
+                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0">
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
+                          RG DIGITAL GOAT FARM PLANS
+                        </span>
+                        <h3 className="text-sm font-extrabold leading-tight truncate">
+                          R-Level &amp; Breeding Packages · Daily Yield
+                        </h3>
+                      </div>
+                      <img
+                        src={LOGOS.darkGreenGold}
+                        alt="RGF Seal"
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border-2 border-[#facc15] shrink-0 animate-float-gentle"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* 2D Segmented Toggle: R-Level Plan Tasks | Breeding Flock Plans */}
                 <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-2 gap-1.5">
                   <button
@@ -2963,98 +3685,188 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Plan Task Cards with RGF Goat Logo Badges */}
-                <div className="space-y-3">
-                  {visibleTiers.map((tier) => {
+                {/* Unique Plan Package Cards with Continuous Logo Motion */}
+                <div className="space-y-3.5">
+                  {visibleTiers.map((tier, idx) => {
                     const isSelected = selectedTier?.id === tier.id;
                     const isActive = activePlanId === tier.id;
                     const canAfford = walletBalance >= tier.minAmount && tier.minAmount > 0;
                     const dailyIncome = Number((tier.maxRounds * tier.taskReward).toFixed(2));
+                    const monthlyIncome = Number((dailyIncome * 30).toFixed(0));
+                    const isGoldTier =
+                      tier.featured ||
+                      tier.category === 'breeding' ||
+                      ['R5', 'R6', 'R7', 'R8', 'R9', 'G1', 'G2', 'G3'].includes(
+                        tier.levelCode || ''
+                      );
+
                     return (
                       <div
                         key={tier.id}
                         onClick={() => handlePlanCardClick(tier)}
-                        className={`relative rounded-2xl p-3.5 border border-b-[3px] transition cursor-pointer ${
+                        className={`relative overflow-hidden rounded-2xl border border-b-[4px] transition-all cursor-pointer ${
                           isActive
-                            ? 'bg-[#dcfce7] border-[#15803d] ring-1 ring-[#15803d]/40 shadow-sm'
+                            ? 'bg-gradient-to-br from-[#ecfdf5] via-[#dcfce7] to-[#f0fdf4] border-[#15803d] ring-2 ring-[#16a34a]/40 shadow-md'
                             : isSelected
-                            ? 'bg-[#ecf7ee] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-xs'
-                            : 'bg-white border-[#cde0d1] hover:border-[#9dc4a8]'
+                            ? 'bg-gradient-to-br from-[#f0fdf4] to-[#ffffff] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-sm'
+                            : isGoldTier
+                            ? 'bg-gradient-to-br from-[#fffef7] via-white to-[#f0fdf4] border-[#d4af37] hover:border-[#b45309] shadow-xs'
+                            : 'bg-white border-[#cde0d1] hover:border-[#86efac] shadow-2xs'
                         }`}
                       >
-                        {tier.featured && !isActive && (
-                          <span className="absolute -top-2.5 right-3 bg-[#ea580c] text-white text-[9.5px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
-                            Popular
-                          </span>
+                        {(isActive || tier.featured) && (
+                          <span className="absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-shine-sweep pointer-events-none" />
                         )}
-                        {isActive && (
-                          <span className="absolute -top-2.5 right-3 bg-[#14532d] text-white text-[9.5px] font-extrabold px-2.5 py-0.5 rounded-full shadow-xs">
-                            Active Plan ✓
-                          </span>
-                        )}
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-16 h-16 rounded-2xl overflow-hidden border-2 shrink-0 shadow-2xs bg-[#f7f9f5] ${
-                              isSelected || isActive ? 'border-[#16a34a]' : 'border-[#cde0d1]'
+
+                        {/* Top Package Crest Strip */}
+                        <div
+                          className={`px-3.5 py-2 flex items-center justify-between gap-2 border-b ${
+                            isActive
+                              ? 'bg-[#14532d] text-white border-[#166534]'
+                              : isGoldTier
+                              ? 'bg-gradient-to-r from-[#14532d] via-[#166534] to-[#15803d] text-white border-[#eab308]/40'
+                              : 'bg-[#f1f8f3] text-[#132a1c] border-[#dce6de]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {tier.levelCode && (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide shrink-0 ${
+                                  isActive || isGoldTier
+                                    ? 'bg-[#facc15] text-[#451a03]'
+                                    : 'bg-[#14532d] text-white'
+                                }`}
+                              >
+                                {tier.levelCode}
+                              </span>
+                            )}
+                            <h3 className="text-[12.5px] font-extrabold leading-tight truncate">
+                              {tier.name}
+                            </h3>
+                          </div>
+
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold whitespace-nowrap shrink-0 ${
+                              isActive
+                                ? 'bg-[#4ade80] text-[#052e16]'
+                                : tier.featured
+                                ? 'bg-[#ea580c] text-white'
+                                : isGoldTier
+                                ? 'bg-white/15 text-[#fef08a]'
+                                : 'bg-white text-[#3f5949] border border-[#cde0d1]'
                             }`}
                           >
-                            <img
-                              src={tier.logoSrc}
-                              alt={tier.name}
-                              referrerPolicy="no-referrer"
-                              className={`w-full h-full object-cover ${
-                                isSelected || tier.featured ? 'animate-herd-breath' : ''
-                              }`}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              {tier.levelCode && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-[#14532d] text-white text-[10px] font-extrabold shrink-0">
-                                  {tier.levelCode}
-                                </span>
-                              )}
-                              <h3 className="text-[13px] font-extrabold text-[#132a1c] leading-tight truncate">
-                                {tier.name}
-                              </h3>
-                            </div>
-                            <p className="text-[10.5px] text-[#5c7264] mt-0.5 truncate">{tier.stockLabel}</p>
+                            {isActive
+                              ? 'Active Plan ✓'
+                              : tier.featured
+                              ? 'Popular Pick'
+                              : `${tier.durationDays}d Contract`}
+                          </span>
+                        </div>
 
-                            <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-[#e1ebe3] text-[11px] tabular-nums">
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Plan Price</span>
-                                <strong className="text-[#132a1c]">
+                        {/* Card Main Body with Motion Logo & Structured Profit Telemetry */}
+                        <div className="p-3.5 flex items-center gap-3.5 relative">
+                          {/* Animated Floating Plan Package Logo */}
+                          <div className="relative shrink-0">
+                            <div
+                              className={`w-[72px] h-[72px] rounded-2xl p-[3px] animate-plan-halo ${
+                                isActive || isGoldTier
+                                  ? 'bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
+                                  : 'bg-gradient-to-br from-[#86efac] to-[#16a34a]'
+                              }`}
+                              style={{ animationDelay: `${(idx % 5) * 0.28}s` }}
+                            >
+                              <div className="w-full h-full rounded-[13px] overflow-hidden bg-[#f7f9f5] relative">
+                                <img
+                                  src={tier.logoSrc}
+                                  alt={tier.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover animate-plan-logo-motion"
+                                  style={{ animationDelay: `${(idx % 6) * 0.24}s` }}
+                                />
+                              </div>
+                            </div>
+                            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-md bg-[#14532d] text-[#fef08a] text-[9px] font-black border border-[#facc15]/60 whitespace-nowrap shadow-2xs tabular-nums">
+                              RM {tier.taskReward.toFixed(2)}/task
+                            </span>
+                          </div>
+
+                          <div className="flex-1 min-w-0 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-[11px] font-semibold text-[#4b6355] truncate">
+                                {tier.stockLabel}
+                              </p>
+                              <span className="text-[9.5px] font-extrabold text-[#15803d] bg-[#dcfce7] px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 tabular-nums">
+                                {tier.minAmount > 0
+                                  ? `${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% / day`
+                                  : 'Free Trial'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#f4faf5] border border-[#dce6de] p-2 text-center text-[10.5px] tabular-nums">
+                              <div className="flex flex-col items-center justify-center">
+                                <span className="text-[#4b6355] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
+                                  <Coins className="w-3 h-3 text-[#b45309] shrink-0" />
+                                  <span>Price</span>
+                                </span>
+                                <strong className="text-[#132a1c] font-extrabold mt-0.5 text-[11.5px]">
                                   {tier.minAmount === 0 ? 'Free' : `RM ${tier.minAmount.toLocaleString()}`}
                                 </strong>
+                                <span className="text-[8.5px] text-[#64796c] font-semibold">
+                                  Entry Capital
+                                </span>
                               </div>
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Daily Income</span>
-                                <strong className="text-[#15803d]">RM {dailyIncome.toLocaleString()}</strong>
+                              <div className="border-x border-[#dce6de] px-1 flex flex-col items-center justify-center">
+                                <span className="text-[#15803d] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
+                                  <TrendingUp className="w-3 h-3 text-[#16a34a] shrink-0" />
+                                  <span>Daily Yield</span>
+                                </span>
+                                <strong className="text-[#15803d] font-extrabold mt-0.5 text-[11.5px]">
+                                  RM {dailyIncome.toLocaleString()}
+                                </strong>
+                                <span className="text-[8.5px] text-[#16a34a] font-semibold">
+                                  {tier.minAmount > 0
+                                    ? `+${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% ROI`
+                                    : 'Starter Bonus'}
+                                </span>
                               </div>
-                              <div>
-                                <span className="text-[#64796c] block text-[9.5px]">Daily Tasks</span>
-                                <strong className="text-[#132a1c]">{tier.maxRounds} Tasks</strong>
+                              <div className="flex flex-col items-center justify-center">
+                                <span className="text-[#b45309] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
+                                  <BarChart2 className="w-3 h-3 text-[#d97706] shrink-0" />
+                                  <span>30-Day</span>
+                                </span>
+                                <strong className="text-[#b45309] font-extrabold mt-0.5 text-[11.5px]">
+                                  {tier.minAmount === 0 ? '7d Trial' : `RM ${monthlyIncome.toLocaleString()}`}
+                                </strong>
+                                <span className="text-[8.5px] text-[#64796c] font-semibold">
+                                  {tier.minAmount === 0 ? 'Free Period' : 'Monthly Est.'}
+                                </span>
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 mt-2 text-[10px] font-bold tabular-nums">
-                              <span className="bg-[#fefce8] text-[#854d0e] px-2 py-0.5 rounded-md border border-[#fde047]">
-                                RM {tier.taskReward.toFixed(2)} / Task
+                            <div className="flex items-center justify-between gap-2 text-[10.5px] font-extrabold tabular-nums">
+                              <span className="text-[#3f5949] inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-[#15803d] shrink-0" />
+                                <span>
+                                  {tier.maxRounds} Tasks/Day · {tier.durationDays}d
+                                </span>
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded-md ${
+                                className={`px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 ${
                                   isActive
-                                    ? 'bg-[#14532d] text-white'
+                                    ? 'bg-[#14532d] text-[#fef08a]'
                                     : canAfford
-                                    ? 'bg-[#16a34a] text-white'
-                                    : 'bg-[#edf6ef] text-[#3f5949]'
+                                    ? 'bg-[#16a34a] text-white shadow-2xs'
+                                    : 'bg-[#edf6ef] text-[#14532d] border border-[#cde0d1]'
                                 }`}
                               >
                                 {isActive
-                                  ? 'Active'
+                                  ? 'Running ✓'
                                   : canAfford
-                                  ? 'Buy Now →'
-                                  : 'View Details'}
+                                  ? 'Buy & Activate →'
+                                  : tier.minAmount === 0
+                                  ? 'Start Free →'
+                                  : 'Plan Details →'}
                               </span>
                             </div>
                           </div>
@@ -3243,6 +4055,121 @@ export default function App() {
                     ? `Daily Plan Profit Complete (RM ${dailyReturnAmount.toFixed(2)} / RM ${dailyReturnAmount.toFixed(2)}) ✓`
                     : `Claim Remaining Plan Yield (RM ${remainingPlanProfitToday.toFixed(2)})`}
                 </button>
+
+                {/* JOB POSITION DETAILS BANNER (Below Plan Packages & Tasks) */}
+                <div className="rounded-2xl bg-gradient-to-br from-[#0e4223] via-[#14532d] to-[#166534] border-2 border-[#eab308]/65 p-4 text-white space-y-3 shadow-sm">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
+                        RGF JOB POSITION DETAILS
+                      </span>
+                      <h3 className="text-sm font-extrabold leading-tight">
+                        Farm Staff Positions &amp; Online Moderator Career
+                      </h3>
+                      <p className="text-[11px] text-emerald-100/90 mt-0.5">
+                        Unlock Online Moderator monthly salary when 15+ valid referrals &amp; rank tasks are completed.
+                      </p>
+                    </div>
+                    <img
+                      src={LOGOS.goldLaurelBadge}
+                      alt="RGF Position Badge"
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover border border-[#facc15] shrink-0"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
+                      <span className="text-[10px] text-[#fef08a] font-bold block">Farm Staff Positions</span>
+                      <strong className="block font-extrabold">Intern (Free) → R9</strong>
+                      <span className="text-[10px] text-emerald-100/85 block tabular-nums">
+                        RM 5/day – RM 10,800/day
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
+                      <span className="text-[10px] text-[#fef08a] font-bold block">Online Moderator (15+ Ref)</span>
+                      <strong className="block font-extrabold">Intern → Founding Partner</strong>
+                      <span className="text-[10px] text-emerald-100/85 block tabular-nums">
+                        RM 600 – RM 100,000+/mo
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('checkin')}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#facc15] hover:bg-[#fde047] text-[#451a03] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition"
+                  >
+                    <span>Open Job Position &amp; Promotion Hub</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* BANNER 2 (BOTTOM CARD 1): Boer & Saanen Automated Herd Operations */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#cde0d1] bg-white shadow-xs">
+                  <div className="relative h-28 w-full bg-[#0f3d21]">
+                    <img
+                      src={LOGOS.goatFarmWide}
+                      alt="RGF Boer & Saanen Dairy Pasture Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-70"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/90 via-[#14532d]/65 to-transparent" />
+                    <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="text-[10px] font-black text-[#fef08a] uppercase">
+                          1000+ Dairy Goats · Automated Milking
+                        </span>
+                        <h4 className="text-xs font-extrabold leading-tight truncate">
+                          RGF Commercial Goat Breeding &amp; Milk Logistics
+                        </h4>
+                        <p className="text-[10.5px] text-emerald-100/90 truncate">
+                          10+ Refrigerated Delivery Vans · Daily Settled Yield
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('ranch')}
+                        className="px-3 py-1.5 rounded-xl bg-white text-[#14532d] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      >
+                        Income Table
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* BANNER 3 (BOTTOM CARD 2): Partner Recruitment & Monthly Salary */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#cde0d1] bg-white shadow-xs">
+                  <div className="relative h-28 w-full bg-[#0f3d21]">
+                    <img
+                      src={LOGOS.emeraldMeadowCrest}
+                      alt="RGF Online Moderator Recruitment Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-65"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/92 via-[#14532d]/70 to-transparent" />
+                    <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="text-[10px] font-black text-[#fef08a] uppercase">
+                          6-Tier RGF Management Ladder
+                        </span>
+                        <h4 className="text-xs font-extrabold leading-tight truncate">
+                          Invite {siteConfig.moderatorMinReferrals ?? 15}+ Friends · Unlock Moderator Salary
+                        </h4>
+                        <p className="text-[10.5px] text-emerald-100/90 truncate">
+                          Monthly Evaluation 1st · Credited Directly 15th
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('checkin')}
+                        className="px-3 py-1.5 rounded-xl bg-[#facc15] text-[#451a03] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      >
+                        Check Rank
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -3280,6 +4207,35 @@ export default function App() {
               </div>
 
               <div className="px-4 space-y-3.5">
+                {/* BANNER 1 (ABOVE CARD): RG Digital Farm Story & Income Schedule Banner */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#166534]/50 shadow-sm bg-[#0f3d21]">
+                  <div className="relative h-36 w-full">
+                    <img
+                      src={LOGOS.digitalFarmPanorama}
+                      alt="RGF Digital Farm Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/90 via-[#052e16]/35 to-transparent" />
+                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0">
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
+                          RG DIGITAL FARM SCHEDULE
+                        </span>
+                        <h3 className="text-sm font-extrabold leading-tight truncate">
+                          RGF Staff Levels &amp; Daily Dairy Yield Table
+                        </h3>
+                      </div>
+                      <img
+                        src={LOGOS.darkGreenGold}
+                        alt="RGF Crest"
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border-2 border-[#facc15] shrink-0"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* RGF Goat Logo + Official Income Schedule Card (Moved to Ranch Page) */}
                 <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs">
                   <div className="bg-[#0e4223] px-3.5 py-3 text-white flex items-center justify-between gap-2">
@@ -3386,6 +4342,130 @@ export default function App() {
                       <span>Daily Goat Tasks</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                </div>
+
+                {/* JOB POSITION DETAILS BANNER (Directly below Income Schedule) */}
+                <div className="rounded-2xl bg-gradient-to-br from-[#0e4223] via-[#14532d] to-[#166534] border-2 border-[#eab308]/65 p-4 text-white space-y-3 shadow-sm">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
+                        RGF JOB POSITION DETAILS
+                      </span>
+                      <h3 className="text-sm font-extrabold leading-tight">
+                        Farm Staff Roles &amp; Online Moderator Career
+                      </h3>
+                      <p className="text-[11px] text-emerald-100/90 mt-0.5">
+                        Complete daily herd rounds or invite 15+ valid members to unlock monthly Partner salary.
+                      </p>
+                    </div>
+                    <img
+                      src={LOGOS.goldLaurelBadge}
+                      alt="RGF Position Badge"
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover border border-[#facc15] shrink-0"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
+                      <span className="text-[10px] text-[#fef08a] font-bold block">Farm Staff Positions</span>
+                      <strong className="block font-extrabold">Intern (Free) → R9</strong>
+                      <span className="text-[10px] text-emerald-100/85 block tabular-nums">
+                        RM 5/day – RM 10,800/day
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
+                      <span className="text-[10px] text-[#fef08a] font-bold block">Online Moderator (15+ Ref)</span>
+                      <strong className="block font-extrabold">Intern → Founding Partner</strong>
+                      <span className="text-[10px] text-emerald-100/85 block tabular-nums">
+                        RM 600 – RM 100,000+/mo
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-white/10 border border-white/15 p-2.5 text-[10.5px] text-emerald-50 space-y-1 leading-snug">
+                    <p>
+                      <strong>Work Schedule:</strong> Intern (Mon–Sun) · R1–R9 Staff (Mon–Fri) · Withdrawal 10:00 AM–5:00 PM (Min RM {siteConfig.minWithdraw.toFixed(0)} MYR).
+                    </p>
+                    <p>
+                      <strong>Promotion Rule:</strong> 15+ Direct Tier-1 valid invites (≥ RM {siteConfig.moderatorMinInviteBalance ?? 150} balance) auto-unlocks Online Moderator application. Salary evaluated 1st, paid 15th.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal('checkin')}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#facc15] hover:bg-[#fde047] text-[#451a03] text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition"
+                  >
+                    <span>Open Job Position &amp; Promotion Hub</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* BANNER 2 (BOTTOM SECTION 1): Boer & Saanen Automated Herd Operations Banner */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#cde0d1] bg-white shadow-xs">
+                  <div className="relative h-28 w-full bg-[#0f3d21]">
+                    <img
+                      src={LOGOS.goatFarmWide}
+                      alt="RGF Boer & Saanen Dairy Pasture Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-70"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/90 via-[#14532d]/65 to-transparent" />
+                    <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="text-[10px] font-black text-[#fef08a] uppercase">
+                          1000+ Dairy Goats · Automated Milking
+                        </span>
+                        <h4 className="text-xs font-extrabold leading-tight truncate">
+                          RGF Commercial Goat Breeding &amp; Milk Logistics
+                        </h4>
+                        <p className="text-[10.5px] text-emerald-100/90 truncate">
+                          10+ Refrigerated Delivery Vans · Daily Settled Yield
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('income')}
+                        className="px-3 py-1.5 rounded-xl bg-white text-[#14532d] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      >
+                        View Plans
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* BANNER 3 (BOTTOM SECTION 2): Partner Recruitment & Monthly Salary Banner */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#cde0d1] bg-white shadow-xs">
+                  <div className="relative h-28 w-full bg-[#0f3d21]">
+                    <img
+                      src={LOGOS.emeraldMeadowCrest}
+                      alt="RGF Online Moderator Recruitment Banner"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-65"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#052e16]/92 via-[#14532d]/70 to-transparent" />
+                    <div className="absolute inset-0 p-3.5 flex items-center justify-between gap-2 text-white">
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="text-[10px] font-black text-[#fef08a] uppercase">
+                          6-Tier RGF Management Ladder
+                        </span>
+                        <h4 className="text-xs font-extrabold leading-tight truncate">
+                          Invite {siteConfig.moderatorMinReferrals ?? 15}+ Friends · Unlock Moderator Salary
+                        </h4>
+                        <p className="text-[10.5px] text-emerald-100/90 truncate">
+                          Monthly Evaluation 1st · Credited Directly 15th
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal('checkin')}
+                        className="px-3 py-1.5 rounded-xl bg-[#facc15] text-[#451a03] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      >
+                        Check Rank
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3499,6 +4579,35 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Compact Download Our App (PWA) Banner in Account */}
+                  {!isInstalled && (
+                    <div className="bg-gradient-to-r from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src="/pwa-192x192.png"
+                          alt="Download Our App"
+                          className="w-10 h-10 rounded-xl border border-[#16a34a] object-cover shrink-0 bg-white"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-[#132a1c] truncate">
+                            Download Our App
+                          </p>
+                          <p className="text-[10.5px] text-[#3f5949] truncate">
+                            Install RGF standalone PWA on Home Screen
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleDownloadAppClick}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-[#fef08a] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>Install PWA</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Clean 3-Tab Profile Switcher */}
                   <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-3 gap-1">
@@ -4438,6 +5547,18 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Auto-Amount Readiness Summary on Deposit */}
+                  {!isWithdrawPage && activeGateway && (
+                    <div className="rounded-xl bg-[#f0fdf4] border border-[#bbf7d0] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#14532d] tabular-nums">
+                      <span className="font-bold truncate">
+                        Auto-Fill QR via {activeGateway.name}
+                      </span>
+                      <span className="font-extrabold whitespace-nowrap shrink-0">
+                        RM {(Number(amountInput) || 0).toFixed(2)} · {siteConfig.requireDepositApproval ? 'Admin Review' : 'Instant Approve'}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Submit / Deposit QR CTA */}
                   <button
                     onClick={() => handleWalletSubmit(isWithdrawPage ? 'withdraw' : 'recharge')}
@@ -4445,7 +5566,7 @@ export default function App() {
                   >
                     <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
                     <span className="relative">
-                      {isWithdrawPage ? 'Submit' : 'Proceed to Deposit QR'}
+                      {isWithdrawPage ? 'Submit' : 'Proceed to Auto-Amount Deposit QR'}
                     </span>
                   </button>
 
@@ -4636,141 +5757,214 @@ export default function App() {
 
         {/* ==================== MODALS ==================== */}
 
-        {/* Daily Check-In Modal */}
-        {activeModal === 'checkin' && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[360px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-[#16a34a]" />
-                  <h3 className="text-sm font-extrabold text-[#132a1c]">
-                    Daily Check-In &amp; Goat Feed Subsidy
-                  </h3>
+        {/* Daily Try Luck + Job (My Position / Job Position / Story & Job) Modal */}
+        <DailyLuckJobModal
+          isOpen={activeModal === 'checkin'}
+          onClose={() => setActiveModal(null)}
+          siteConfig={siteConfig}
+          userProfile={userProfile}
+          activePlan={activePlan}
+          tiers={tiers}
+          managedUsers={managedUsers}
+          managementRanks={managementRanks}
+          moderatorApplications={moderatorApplications}
+          hasDeposited={hasDeposited}
+          walletBalance={walletBalance}
+          livestockValue={livestockValue}
+          totalEarnings={totalEarnings}
+          transactions={transactions}
+          checkedInToday={checkedInToday}
+          checkInStreak={checkInStreak}
+          lastLuckBonus={lastLuckBonus}
+          onSpinDailyLuck={handleDailyCheckIn}
+          onSelectTierAction={(tier) => activateOrAutoBuyTier(tier)}
+          onOpenDeposit={openDepositFlow}
+          onOpenRanch={() => navigateTo('ranch')}
+          onSubmitModeratorApplication={handleSubmitModeratorApplication}
+          onShowToast={showToast}
+        />
+
+        {/* Magic Cash Gift Box Redeem Modal */}
+        {activeModal === 'cashcode' && (() => {
+          const userClaimedCodes = cashCodes.filter((c) =>
+            c.redeemedByUserIds.includes(userProfile.memberId)
+          );
+          const giftBoxState: 'sealed' | 'typing' | 'opened' = cashCodeFeedback?.ok
+            ? 'opened'
+            : cashCodeInput.trim().length > 0
+            ? 'typing'
+            : 'sealed';
+
+          return (
+            <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div className="bg-white w-full sm:max-w-[400px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto animate-pop-in">
+                <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Gift className="w-4 h-4 text-[#ca8a04] shrink-0" />
+                    <h3 className="text-sm font-extrabold text-[#132a1c] truncate">
+                      Royal Magic Cash Gift Box
+                    </h3>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setCashCodeFeedback(null);
+                      setActiveModal(null);
+                    }}
+                    aria-label="Close Cash Code modal"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
+
+                {/* Magic Gift Chest Interactive Stage */}
+                <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b331b] via-[#14532d] to-[#166534] border-2 border-[#eab308]/55 px-4 pt-3 pb-4 text-center text-white shadow-sm">
+                  <div className="flex justify-center">
+                    <MagicGiftBox2D
+                      state={giftBoxState}
+                      bonusAmount={cashCodeFeedback?.ok ? cashCodeFeedback.bonus : undefined}
+                    />
+                  </div>
+                  <p className="text-[13px] font-extrabold text-[#fef08a] tracking-tight">
+                    {giftBoxState === 'opened'
+                      ? `Magic Cash Gift Unlocked! (+RM ${cashCodeFeedback?.bonus?.toFixed(2)})`
+                      : giftBoxState === 'typing'
+                      ? 'Magic Lid Peeking... Tap Open Gift to Claim'
+                      : 'Tap Your Magic Cash Gift Box'}
+                  </p>
+                  <p className="text-[11px] text-emerald-100/90 mt-1 tabular-nums">
+                    Account: <strong className="text-white">{userProfile.memberId}</strong>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    Wallet: <strong className="text-[#fef08a]">RM {walletBalance.toFixed(2)}</strong>
+                  </p>
+                </div>
+
+                {/* Magic Ribbon-Wrapped Gift Redeem Box */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleRedeemCashCode(cashCodeInput);
+                  }}
+                  className="relative overflow-hidden rounded-2xl border-2 border-[#eab308] bg-gradient-to-b from-[#fffef7] to-[#fef9e2] shadow-sm"
                 >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                  {/* Golden Gift Box Ribbon Lid Header */}
+                  <div className="relative bg-gradient-to-r from-[#ca8a04] via-[#eab308] to-[#ca8a04] px-3.5 py-2 flex items-center justify-between text-[#451a03] border-b border-[#ca8a04]/40">
+                    <span className="text-[11.5px] font-extrabold inline-flex items-center gap-1.5">
+                      <Gift className="w-3.5 h-3.5 text-[#451a03] shrink-0" />
+                      <span>Magic Gift Redeem Box</span>
+                    </span>
+                    <span className="text-[10.5px] font-bold">Instant RM Bonus</span>
+                  </div>
 
-              <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-2xl p-3.5 text-center">
-                <p className="text-xs font-bold text-[#14532d]">
-                  Current RGF Streak: {checkInStreak} Days
-                </p>
-                <p className="text-[11px] text-[#4b6355] mt-1">
-                  Check in daily to claim your RM {siteConfig.dailyCheckInBonus.toFixed(2)} goat feed subsidy bonus.
-                </p>
-              </div>
+                  {/* Gift Box Ribbon Body Content */}
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="relative">
+                      <Ticket className="w-4 h-4 text-[#ca8a04] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={cashCodeInput}
+                        onChange={(e) => {
+                          setCashCodeInput(e.target.value.toUpperCase());
+                          if (cashCodeFeedback) setCashCodeFeedback(null);
+                        }}
+                        placeholder="Enter Magic Cash Code (e.g. RGF-CASH10)"
+                        autoCapitalize="characters"
+                        autoComplete="off"
+                        className="w-full min-h-[48px] pl-10 pr-9 py-2.5 rounded-xl border-2 border-[#fde047] bg-white font-mono text-sm font-extrabold tracking-wider text-[#14532d] uppercase outline-none focus:border-[#16a34a] shadow-2xs"
+                      />
+                      {cashCodeInput.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCashCodeInput('');
+                            setCashCodeFeedback(null);
+                          }}
+                          aria-label="Clear code"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full hover:bg-[#fef3c7] flex items-center justify-center text-[#92400e]"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-              {siteConfig.requirePlanForTasks && (!hasDeposited || !activePlan) && (
-                <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-3 text-xs text-[#92400e] flex items-start gap-2">
-                  <Lock className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Deposit &amp; Active Plan Required</p>
-                    <p className="text-[11px] mt-0.5">
-                      {!hasDeposited
-                        ? 'Make a deposit and activate a Ranch plan to unlock daily subsidy bonuses.'
-                        : 'Activate an investment plan on Ranch to unlock daily check-in subsidies.'}
+                    <button
+                      type="submit"
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] hover:from-[#166534] hover:to-[#16a34a] border-b-[3px] border-[#052e16] active:border-b active:translate-y-[1px] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition"
+                    >
+                      <Gift className="w-4 h-4 text-[#fef08a] shrink-0" />
+                      <span>Open Gift &amp; Claim RM Bonus</span>
+                    </button>
+
+                    <p className="text-[11px] text-[#78350f] text-center leading-snug">
+                      Paste the Cash Code sent by RGF Admin to unwrap instant cash into your Wallet.
                     </p>
                   </div>
-                </div>
-              )}
+                </form>
 
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[10px]">
-                {[1, 2, 3, 4, 5, 6, 7].map((day) => {
-                  const done = day <= checkInStreak;
-                  return (
-                    <div
-                      key={day}
-                      className={`py-2 rounded-xl border font-bold ${
-                        done
-                          ? 'bg-[#16a34a] border-[#16a34a] text-white'
-                          : 'bg-[#f7f9f5] border-[#dce6de] text-[#5c7264]'
-                      }`}
-                    >
-                      D{day}
+                {/* Inline Gift Reveal / Error Notice */}
+                {cashCodeFeedback && (
+                  <div
+                    className={`rounded-2xl p-3.5 border text-xs flex items-start gap-2.5 animate-pop-in ${
+                      cashCodeFeedback.ok
+                        ? 'bg-[#dcfce7] border-[#4ade80] text-[#14532d]'
+                        : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+                    }`}
+                  >
+                    {cashCodeFeedback.ok ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#16a34a] shrink-0 mt-0.5" />
+                    ) : (
+                      <X className="w-4 h-4 text-[#dc2626] shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-extrabold">
+                        {cashCodeFeedback.ok ? 'Magic Cash Gift Unwrapped!' : 'Could Not Open Gift'}
+                      </p>
+                      <p className="text-[11px] mt-0.5 leading-snug">{cashCodeFeedback.message}</p>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
 
-              {siteConfig.requirePlanForTasks && (!hasDeposited || !activePlan) ? (
-                <button
-                  onClick={() =>
-                    !hasDeposited ? openDepositFlow(siteConfig.minDeposit) : (setActiveModal(null), navigateTo('ranch'))
-                  }
-                  className="w-full bg-[#b45309] hover:bg-[#92400e] text-white font-bold text-xs py-3 rounded-xl transition"
-                >
-                  {!hasDeposited ? 'Go to Deposit Now' : 'Select a Ranch Plan'}
-                </button>
-              ) : (
-                <button
-                  onClick={handleDailyCheckIn}
-                  disabled={checkedInToday}
-                  className="w-full bg-[#16a34a] hover:bg-[#15803d] disabled:bg-[#dce6de] disabled:text-[#64796c] text-white font-bold text-xs py-3 rounded-xl transition"
-                >
-                  {checkedInToday
-                    ? 'Checked In Today ✓'
-                    : `Claim RM ${siteConfig.dailyCheckInBonus.toFixed(2)} Daily Check-In`}
-                </button>
-              )}
+                {/* User's Claimed Cash Gifts Receipt List */}
+                <div className="pt-2 border-t border-[#e4ece6] space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-extrabold text-[#132a1c]">Your Opened Cash Gifts</span>
+                    <span className="text-[#5c7264] tabular-nums">
+                      {userClaimedCodes.length} opened
+                    </span>
+                  </div>
+                  {userClaimedCodes.length === 0 ? (
+                    <p className="text-[11px] text-[#5c7264] bg-[#f7f9f5] border border-[#e4ece6] rounded-xl px-3 py-2.5 text-center">
+                      No cash gifts unwrapped yet on {userProfile.memberId}.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#e4ece6] bg-[#f7f9f5] border border-[#dce6de] rounded-xl px-3">
+                      {userClaimedCodes.slice(0, 5).map((item) => (
+                        <div
+                          key={item.id}
+                          className="py-2 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono font-extrabold text-[#14532d] block truncate">
+                              {item.code}
+                            </span>
+                            {item.note && (
+                              <span className="text-[10px] text-[#5c7264] block truncate">
+                                {item.note}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-extrabold text-[#15803d] tabular-nums whitespace-nowrap shrink-0">
+                            +RM {item.bonusAmount.toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
-
-        {/* Event Zone Modal */}
-        {activeModal === 'event' && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[360px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <h3 className="text-sm font-extrabold text-[#132a1c]">
-                  Event Zone · Royal Goat Auctions
-                </h3>
-                <button
-                  onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex justify-center">
-                <div className="w-28 h-28 rounded-2xl overflow-hidden border-2 border-[#eab308]/80 shadow-sm bg-white animate-float-gentle">
-                  <img
-                    src={LOGOS.brightCrownCrest}
-                    alt="RGF Royal Goat Farm Event"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-              </div>
-              <div className="space-y-2.5 text-xs">
-                <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3">
-                  <p className="font-extrabold text-[#14532d]">Q4 Boer &amp; Saanen Goat Auction</p>
-                  <p className="text-[11px] text-[#5c7264] mt-1">
-                    Tier 2 &amp; Tier 3 partners receive +1.2% extra fresh milk yield bonus this week.
-                  </p>
-                </div>
-                <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-3">
-                  <p className="font-extrabold text-[#92400e]">5/5 Goat Feeding Bonus</p>
-                  <p className="text-[11px] text-[#78350f] mt-1">
-                    Complete all 5 Suapan feeding rounds in Working Hall to unlock RM 21.00 daily payout.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => {
-                  setActiveModal(null);
-                  navigateTo('ranch');
-                }}
-                className="w-full bg-[#14532d] text-white font-bold text-xs py-3 rounded-xl"
-              >
-                View Eligible Goat Tiers
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* About Us Modal */}
         {activeModal === 'about' && (
@@ -4879,83 +6073,139 @@ export default function App() {
           </div>
         )}
 
-        {/* Download App (PWA Installer) Modal */}
+        {/* Download Our App (Unique Direct PWA Installer Modal — No Copy Link) */}
         {activeModal === 'download' && (
-          <div className="fixed inset-0 bg-black/55 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[370px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl text-center">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <div className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-[#16a34a]" />
-                  <h3 className="text-sm font-extrabold text-[#132a1c]">Install RGF App (PWA)</h3>
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white w-full sm:max-w-[390px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl text-center animate-pop-in">
+              {/* Top Gradient Brand Banner */}
+              <div className="bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] px-4 py-3.5 text-white flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="RGF App"
+                    className="w-8 h-8 rounded-xl border border-amber-300 object-cover bg-white shrink-0"
+                  />
+                  <div className="text-left min-w-0">
+                    <h3 className="text-sm font-extrabold leading-tight truncate">
+                      Download Our App
+                    </h3>
+                    <p className="text-[10.5px] text-emerald-100/90 truncate">
+                      Official RGF Standalone PWA Installer
+                    </p>
+                  </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
+                  aria-label="Close Download Our App modal"
+                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex flex-col items-center py-1">
-                <img
-                  src="/pwa-192x192.png"
-                  alt="RGF App Icon"
-                  className="w-20 h-20 rounded-2xl object-cover border-2 border-[#16a34a] shadow-md"
-                />
-                <p className="text-sm font-extrabold text-[#132a1c] mt-2.5">
-                  RGF · Royal Goat Farm App
-                </p>
-                <p className="text-xs text-[#5c7264] mt-1 leading-snug">
-                  Install directly to your Home Screen as a standalone PWA app for fast DuitNow deposits, daily goat tasks, and offline access.
-                </p>
-              </div>
 
-              {isInstalled ? (
-                <div className="bg-[#dcfce7] border border-[#86efac] rounded-2xl p-3 text-xs font-extrabold text-[#14532d]">
-                  ✓ RGF Farm PWA App is already installed on this device!
-                </div>
-              ) : isInstallable ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const outcome = await triggerPwaInstall();
-                    if (outcome === 'accepted') {
-                      setActiveModal(null);
-                      showToast('RGF Royal Goat Farm PWA installed!');
-                    }
-                  }}
-                  className="w-full bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 rounded-2xl inline-flex items-center justify-center gap-2 transition-all"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Install RGF PWA App Now</span>
-                </button>
-              ) : isIOS ? (
-                <div className="bg-[#f7f9f5] border border-[#cde0d1] rounded-2xl p-3.5 text-left space-y-1.5 text-xs text-[#3f5949]">
-                  <p className="font-extrabold text-[#132a1c]">Install on iPhone / iPad (Safari):</p>
-                  <p>1. Tap the <strong>Share</strong> icon in Safari toolbar.</p>
-                  <p>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p>
-                  <p>3. Tap <strong>Add</strong> to launch RGF Farm as an app.</p>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="bg-[#f7f9f5] border border-[#cde0d1] rounded-2xl p-3 text-left space-y-1 text-[11.5px] text-[#3f5949]">
-                    <p className="font-extrabold text-[#132a1c]">Install via Chrome / Android / Edge:</p>
-                    <p>1. Open browser menu (<strong>⋮</strong> or install icon in address bar).</p>
-                    <p>2. Tap <strong>Install App</strong> / <strong>Add to Home screen</strong>.</p>
+              <div className="p-5 space-y-4 bg-[#f7f9f5]">
+                {/* Glossy App Store Preview Card */}
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 flex items-center gap-3.5 text-left shadow-xs">
+                  <div className="relative shrink-0">
+                    <img
+                      src="/pwa-192x192.png"
+                      alt="RGF App Icon"
+                      className="w-[72px] h-[72px] rounded-2xl object-cover border-2 border-[#16a34a] shadow-md animate-float-gentle"
+                    />
+                    <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-md bg-[#14532d] text-[#fef08a] text-[8.5px] font-black whitespace-nowrap border border-[#facc15]/60">
+                      PWA APP
+                    </span>
                   </div>
+                  <div className="min-w-0 space-y-1">
+                    <span className="inline-block px-2 py-0.5 rounded bg-[#dcfce7] text-[#14532d] text-[9.5px] font-black">
+                      VERIFIED OFFICIAL BUILD
+                    </span>
+                    <p className="text-sm font-extrabold text-[#132a1c] leading-tight truncate">
+                      RGF · Royal Goat Farm
+                    </p>
+                    <p className="text-[11px] text-[#5c7264] leading-snug">
+                      Installs directly to your phone Home Screen—fast launch, full-screen app mode &amp; offline ready.
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3 Compact App Feature Pills */}
+                <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-extrabold text-[#14532d]">
+                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
+                    1-Tap Launch
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
+                    Full-Screen UI
+                  </div>
+                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
+                    Offline Ready
+                  </div>
+                </div>
+
+                {isInstalled ? (
+                  <div className="bg-[#dcfce7] border border-[#86efac] rounded-2xl p-3.5 text-xs font-extrabold text-[#14532d] flex items-center justify-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#16a34a] shrink-0" />
+                    <span>RGF PWA App is already installed on this device!</span>
+                  </div>
+                ) : isInstallable ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      const appUrl = window.location.origin;
-                      navigator.clipboard?.writeText(appUrl).catch(() => {});
-                      showToast('App link copied! Open directly in Chrome/Safari to install PWA.');
+                    onClick={async () => {
+                      const outcome = await triggerPwaInstall();
+                      if (outcome === 'accepted') {
+                        setActiveModal(null);
+                        showToast('Download Our App complete — RGF PWA installed!');
+                      }
                     }}
-                    className="w-full bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3 rounded-2xl inline-flex items-center justify-center gap-1.5 transition-all"
+                    className="relative overflow-hidden w-full min-h-[48px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 rounded-2xl inline-flex items-center justify-center gap-2 shadow-md transition-all"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Copy App Link &amp; Install PWA</span>
+                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    <Download className="w-4 h-4 relative" />
+                    <span className="relative">Install Our App Now (PWA)</span>
                   </button>
-                </div>
-              )}
+                ) : isIOS ? (
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 text-left space-y-2 text-xs text-[#3f5949]">
+                    <p className="font-extrabold text-[#14532d]">
+                      Easy 2-Step Install on iPhone / iPad (Safari):
+                    </p>
+                    <div className="bg-[#f7f9f5] border border-[#e4ece6] rounded-xl p-2.5 space-y-1">
+                      <p>
+                        <strong>1.</strong> Tap the <strong>Share</strong> icon in Safari bottom/top bar.
+                      </p>
+                      <p>
+                        <strong>2.</strong> Tap <strong>Add to Home Screen</strong> → <strong>Add</strong> to install as an app.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 text-left space-y-1.5 text-[11.5px] text-[#3f5949]">
+                      <p className="font-extrabold text-[#14532d]">
+                        Install Directly as PWA App (Chrome / Android / Edge):
+                      </p>
+                      <p>
+                        <strong>1.</strong> Tap the <strong>Install App (⊕)</strong> icon in your browser address bar, or open menu (<strong>⋮</strong>).
+                      </p>
+                      <p>
+                        <strong>2.</strong> Select <strong>Install App</strong> / <strong>Add to Home Screen</strong> to install immediately.
+                      </p>
+                    </div>
+
+                    {isInIframe && (
+                      <a
+                        href={typeof window !== 'undefined' ? window.location.origin : '/'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="relative overflow-hidden w-full min-h-[48px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 px-4 rounded-2xl inline-flex items-center justify-center gap-2 shadow-sm transition-all"
+                      >
+                        <Download className="w-4 h-4 shrink-0" />
+                        <span>Launch Top-Level Window &amp; Install PWA</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -5215,6 +6465,44 @@ export default function App() {
                   </div>
                 </div>
 
+                {!isActivePlan &&
+                  activePlan &&
+                  activePlan.id !== selectedTier.id &&
+                  (activePlan.minAmount > 0 || (activePlan.closeReturnBonus ?? 0) > 0) && (() => {
+                    const oldDailyCap = Number((activePlan.maxRounds * activePlan.taskReward).toFixed(2));
+                    const oldUnclaimed =
+                      activePlan.minAmount > 0
+                        ? Math.max(0, Number((oldDailyCap - todayTaskIncome).toFixed(2)))
+                        : 0;
+                    const estCloseReturn = computeOldPlanCloseReturn(activePlan, oldUnclaimed);
+                    const isAutoReturn = siteConfig.planCloseAutoReturnEnabled !== false;
+                    return (
+                      <div className="bg-[#fffbeb] border border-[#fde68a] rounded-2xl p-3 space-y-1.5 text-[11.5px] tabular-nums">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-[#92400e]">
+                            Old Plan Close &amp; Return Bonus
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-[10px] font-extrabold">
+                            {isAutoReturn ? 'Auto-Return ON' : 'Admin Return'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[#78350f]">
+                          <span>Closing Current Plan</span>
+                          <strong className="truncate max-w-[175px]">{activePlan.name}</strong>
+                        </div>
+                        <div className="flex justify-between text-[#15803d]">
+                          <span>Old Plan Balance Return</span>
+                          <strong>+RM {estCloseReturn.toFixed(2)}</strong>
+                        </div>
+                        <p className="text-[10.5px] text-[#78350f] leading-snug pt-0.5">
+                          {isAutoReturn
+                            ? `Activating ${selectedTier.name} will close ${activePlan.name} and auto-credit RM ${estCloseReturn.toFixed(2)} back to your Wallet immediately.`
+                            : `Activating ${selectedTier.name} will close ${activePlan.name} and submit RM ${estCloseReturn.toFixed(2)} return bonus for Admin payout.`}
+                        </p>
+                      </div>
+                    );
+                  })()}
+
                 {isActivePlan ? (
                   <button
                     onClick={() => {
@@ -5254,6 +6542,8 @@ export default function App() {
                   >
                     {isIntern
                       ? 'Activate Free Intern Plan (5 Tasks/Day)'
+                      : activePlan && activePlan.minAmount > 0 && activePlan.id !== selectedTier.id
+                      ? `Close Old Plan & Activate Now (RM ${selectedTier.minAmount.toLocaleString()})`
                       : `Buy & Activate Now (RM ${selectedTier.minAmount.toLocaleString()})`}
                   </button>
                 )}
