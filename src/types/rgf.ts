@@ -225,6 +225,7 @@ export interface CashCodeItem {
 
 export interface DepositWithdrawRequest {
   id: string;
+  orderId?: string;
   userId: string;
   type: 'deposit' | 'withdraw';
   amount: number;
@@ -232,6 +233,7 @@ export interface DepositWithdrawRequest {
   status: 'pending' | 'approved' | 'rejected';
   date: string;
   reference?: string;
+  receiptImage?: string;
 }
 
 export interface SupportChatMessage {
@@ -412,7 +414,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   maintenanceMode: false,
   maintenanceMessage: 'RGF system maintenance is in progress. Please check back shortly.',
   requirePlanForTasks: true,
-  requireDepositApproval: false,
+  requireDepositApproval: true,
   allowWithdrawals: true,
   minDeposit: 100,
   minWithdraw: 10,

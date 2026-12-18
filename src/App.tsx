@@ -95,7 +95,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 7;
+const TIER_ART_VERSION = 8;
 
 function getTodayDateKey(): string {
   const now = new Date();
@@ -281,7 +281,7 @@ function loadInitialState(): PersistedAppState {
           ? []
           : DEFAULT_MANAGED_USERS,
       activeUserDeleted: Boolean(parsed.activeUserDeleted),
-      isAuthenticated: needsArtRefresh ? false : Boolean(parsed.isAuthenticated),
+      isAuthenticated: Boolean(parsed.isAuthenticated),
       tierArtVersion: TIER_ART_VERSION
     };
   } catch {
@@ -586,6 +586,32 @@ export default function App() {
         if (event.data?.type === 'support_messages' && Array.isArray(event.data.messages)) {
           setSupportMessages(event.data.messages);
         }
+        if (event.data?.type === 'requests_sync') {
+          if (Array.isArray(event.data.requests)) {
+            setRequests(event.data.requests);
+          }
+          if (event.data.approvedReqId) {
+            setTransactions((prev) =>
+              prev.map((tx) =>
+                tx.id === event.data.approvedReqId ? { ...tx, status: 'Approved' as const } : tx
+              )
+            );
+          }
+          if (event.data.rejectedReqId) {
+            setTransactions((prev) =>
+              prev.map((tx) =>
+                tx.id === event.data.rejectedReqId ? { ...tx, status: 'Rejected' as const } : tx
+              )
+            );
+          }
+          if (
+            event.data.approvedUserId === userProfile.memberId &&
+            typeof event.data.newWalletBalance === 'number'
+          ) {
+            setWalletBalance(event.data.newWalletBalance);
+            setHasDeposited(true);
+          }
+        }
       };
     }
 
@@ -598,6 +624,15 @@ export default function App() {
           }
           if (Array.isArray(parsed.requests)) {
             setRequests(parsed.requests);
+          }
+          if (typeof parsed.walletBalance === 'number') {
+            setWalletBalance(parsed.walletBalance);
+          }
+          if (typeof parsed.hasDeposited === 'boolean') {
+            setHasDeposited(parsed.hasDeposited);
+          }
+          if (Array.isArray(parsed.transactions)) {
+            setTransactions(parsed.transactions);
           }
           if (Array.isArray(parsed.cashCodes)) {
             setCashCodes(parsed.cashCodes);
@@ -619,7 +654,7 @@ export default function App() {
       window.removeEventListener('storage', handleStorageSync);
       channel?.close();
     };
-  }, []);
+  }, [userProfile.memberId]);
 
   useEffect(() => {
     const handleRouteCheck = () => {
@@ -1508,11 +1543,19 @@ export default function App() {
   const handleCompleteGatewayPayment = (
     gateway: PaymentGateway,
     referenceNote: string,
-    mode: 'completed' | 'pending' = 'completed'
-  ) => {
-    if (!pendingPaymentOrder) return;
+    mode: 'completed' | 'pending' = 'pending',
+    receiptImage?: string
+  ): string | null => {
+    if (!pendingPaymentOrder) return null;
     const val = pendingPaymentOrder.amount;
-    const refText = referenceNote.trim() || pendingPaymentOrder.orderId;
+    const refText = referenceNote.trim();
+    const hasProof = refText.length >= 6 || Boolean(receiptImage);
+    if (!hasProof) {
+      showToast('Payment proof required: upload receipt screenshot or enter Reference No.');
+      return null;
+    }
+
+    const displayRef = refText || `RECEIPT-${pendingPaymentOrder.orderId}`;
     const nowStamp = new Date().toLocaleString('en-GB', {
       month: '2-digit',
       day: '2-digit',
@@ -1520,21 +1563,23 @@ export default function App() {
       minute: '2-digit'
     });
     const reqId = `REQ-${Date.now()}`;
+    const mustWaitApproval = mode === 'pending' || siteConfig.requireDepositApproval;
 
-    if (mode === 'pending' || siteConfig.requireDepositApproval) {
-      setRequests((prev) => [
-        {
-          id: reqId,
-          userId: userProfile.memberId,
-          type: 'deposit',
-          amount: val,
-          method: gateway.name,
-          status: 'pending',
-          date: nowStamp,
-          reference: refText
-        },
-        ...prev
-      ]);
+    if (mustWaitApproval) {
+      const nextReq: DepositWithdrawRequest = {
+        id: reqId,
+        orderId: pendingPaymentOrder.orderId,
+        userId: userProfile.memberId,
+        type: 'deposit',
+        amount: val,
+        method: gateway.name,
+        status: 'pending',
+        date: nowStamp,
+        reference: displayRef,
+        receiptImage
+      };
+      const nextReqs = [nextReq, ...requests];
+      setRequests(nextReqs);
       setTransactions((prev) => [
         {
           id: reqId,
@@ -1543,44 +1588,53 @@ export default function App() {
           method: gateway.name,
           date: nowStamp,
           status: 'Pending',
-          reference: refText
+          reference: displayRef
         },
         ...prev
       ]);
-      showToast(`Deposit RM ${val.toFixed(2)} saved as Pending verification.`);
-    } else {
-      setWalletBalance((prev) => Number((prev + val).toFixed(2)));
-      setHasDeposited(true);
-      setRequests((prev) => [
-        {
-          id: reqId,
-          userId: userProfile.memberId,
-          type: 'deposit',
-          amount: val,
-          method: gateway.name,
-          status: 'approved',
-          date: nowStamp,
-          reference: refText
-        },
-        ...prev
-      ]);
-      setTransactions((prev) => [
-        {
-          id: reqId,
-          type: 'Recharge',
-          amount: val,
-          method: gateway.name,
-          date: nowStamp,
-          status: 'Approved',
-          reference: refText
-        },
-        ...prev
-      ]);
-      showToast(`SMS Confirmed: RM ${val.toFixed(2)} deposited via ${gateway.name}!`);
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+          ch.postMessage({ type: 'requests_sync', requests: nextReqs });
+          ch.close();
+        }
+      } catch {
+        // ignore broadcast errors
+      }
+      showToast(`Proof submitted for RM ${val.toFixed(2)}. Tracking settlement live!`);
+      return reqId;
     }
 
-    setPendingPaymentOrder(null);
-    navigateTo('profile');
+    setWalletBalance((prev) => Number((prev + val).toFixed(2)));
+    setHasDeposited(true);
+    const approvedReq: DepositWithdrawRequest = {
+      id: reqId,
+      orderId: pendingPaymentOrder.orderId,
+      userId: userProfile.memberId,
+      type: 'deposit',
+      amount: val,
+      method: gateway.name,
+      status: 'approved',
+      date: nowStamp,
+      reference: displayRef,
+      receiptImage
+    };
+    const nextReqs = [approvedReq, ...requests];
+    setRequests(nextReqs);
+    setTransactions((prev) => [
+      {
+        id: reqId,
+        type: 'Recharge',
+        amount: val,
+        method: gateway.name,
+        date: nowStamp,
+        status: 'Approved',
+        reference: displayRef
+      },
+      ...prev
+    ]);
+    showToast(`Verified: RM ${val.toFixed(2)} credited via ${gateway.name}!`);
+    return reqId;
   };
 
   // ==================== ADMIN ACTION HANDLERS ====================
@@ -1588,15 +1642,49 @@ export default function App() {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
 
-    setRequests((prev) => prev.map((r) => (r.id === reqId ? { ...r, status: 'approved' } : r)));
-    setTransactions((prev) =>
-      prev.map((tx) => (tx.id === reqId ? { ...tx, status: 'Approved' } : tx))
+    const nextReqs = requests.map((r) =>
+      r.id === reqId ? { ...r, status: 'approved' as const } : r
+    );
+    const nextTxs = transactions.map((tx) =>
+      tx.id === reqId ? { ...tx, status: 'Approved' as const } : tx
     );
 
+    setRequests(nextReqs);
+    setTransactions(nextTxs);
+
     if (req.type === 'deposit') {
-      setWalletBalance((prev) => Number((prev + req.amount).toFixed(2)));
-      setHasDeposited(true);
-      showToast(`Approved deposit RM ${req.amount.toFixed(2)}!`);
+      let updatedBal: number | undefined;
+      if (req.userId === userProfile.memberId && !activeUserDeleted) {
+        updatedBal = Number((walletBalance + req.amount).toFixed(2));
+        setWalletBalance(updatedBal);
+        setHasDeposited(true);
+      } else {
+        const target = managedUsers.find((u) => u.id === req.userId);
+        updatedBal = target ? Number((target.walletBalance + req.amount).toFixed(2)) : undefined;
+        setManagedUsers((prev) =>
+          prev.map((u) =>
+            u.id === req.userId
+              ? { ...u, walletBalance: Number((u.walletBalance + req.amount).toFixed(2)) }
+              : u
+          )
+        );
+      }
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+          ch.postMessage({
+            type: 'requests_sync',
+            requests: nextReqs,
+            approvedReqId: reqId,
+            approvedUserId: req.userId,
+            newWalletBalance: updatedBal
+          });
+          ch.close();
+        }
+      } catch {
+        // ignore broadcast errors
+      }
+      showToast(`Approved deposit RM ${req.amount.toFixed(2)}! Auto-balance tracker synced.`);
     } else {
       showToast(`Approved withdrawal RM ${req.amount.toFixed(2)}.`);
     }
@@ -1606,13 +1694,39 @@ export default function App() {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
 
-    setRequests((prev) => prev.map((r) => (r.id === reqId ? { ...r, status: 'rejected' } : r)));
+    const nextReqs = requests.map((r) =>
+      r.id === reqId ? { ...r, status: 'rejected' as const } : r
+    );
+    setRequests(nextReqs);
     setTransactions((prev) =>
       prev.map((tx) => (tx.id === reqId ? { ...tx, status: 'Rejected' } : tx))
     );
 
     if (req.type === 'withdraw') {
-      setWalletBalance((prev) => Number((prev + req.amount).toFixed(2)));
+      if (req.userId === userProfile.memberId && !activeUserDeleted) {
+        setWalletBalance((prev) => Number((prev + req.amount).toFixed(2)));
+      } else {
+        setManagedUsers((prev) =>
+          prev.map((u) =>
+            u.id === req.userId
+              ? { ...u, walletBalance: Number((u.walletBalance + req.amount).toFixed(2)) }
+              : u
+          )
+        );
+      }
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        ch.postMessage({
+          type: 'requests_sync',
+          requests: nextReqs,
+          rejectedReqId: reqId
+        });
+        ch.close();
+      }
+    } catch {
+      // ignore broadcast errors
     }
     showToast(`Rejected ${req.type} request RM ${req.amount.toFixed(2)}.`);
   };
@@ -5666,9 +5780,14 @@ export default function App() {
               countdownSeconds={siteConfig.paymentCountdownSeconds}
               paymentNoticeText={siteConfig.paymentNoticeText}
               requireDepositApproval={siteConfig.requireDepositApproval}
+              requests={requests}
               onBack={() => {
                 setPendingPaymentOrder(null);
                 navigateTo('deposit');
+              }}
+              onFinishOrder={(destination) => {
+                setPendingPaymentOrder(null);
+                navigateTo(destination);
               }}
               onSubmitPayment={handleCompleteGatewayPayment}
               showToast={showToast}

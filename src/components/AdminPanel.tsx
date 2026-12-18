@@ -2232,32 +2232,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     {requests.map((req) => (
                       <div
                         key={req.id}
-                        className="border border-[#dce6de] rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
+                        className="border border-[#dce6de] rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs"
                       >
-                        <div className="min-w-0">
-                          <p className="font-extrabold text-[#132a1c]">
-                            {req.type === 'deposit' ? 'Deposit' : 'Withdraw'} · RM{' '}
-                            {req.amount.toFixed(2)}
-                          </p>
-                          <p className="text-[10.5px] text-[#5c7264] truncate">
-                            {req.userId} · {req.method} · {req.date}
-                          </p>
-                          {req.reference && (
-                            <p className="text-[10px] font-mono text-[#14532d] truncate">
-                              Ref: {req.reference}
-                            </p>
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {req.receiptImage && (
+                            <img
+                              src={req.receiptImage}
+                              alt={`Receipt for ${req.id}`}
+                              className="w-14 h-14 rounded-xl object-cover border border-[#86efac] shrink-0 bg-white"
+                            />
                           )}
-                          <span
-                            className={`text-[10px] font-bold inline-block mt-1 ${
-                              req.status === 'approved'
-                                ? 'text-[#15803d]'
-                                : req.status === 'rejected'
-                                ? 'text-[#b91c1c]'
-                                : 'text-[#b45309]'
-                            }`}
-                          >
-                            Status: {req.status.toUpperCase()}
-                          </span>
+                          <div className="min-w-0">
+                            <p className="font-extrabold text-[#132a1c]">
+                              {req.type === 'deposit' ? 'Deposit' : 'Withdraw'} · RM{' '}
+                              {req.amount.toFixed(2)}
+                            </p>
+                            <p className="text-[10.5px] text-[#5c7264] truncate">
+                              {req.userId} · {req.method} · {req.date}
+                            </p>
+                            {(req.reference || req.orderId) && (
+                              <p className="text-[10px] font-mono text-[#14532d] truncate">
+                                {req.orderId ? `${req.orderId} · ` : ''}
+                                {req.reference ? `Ref: ${req.reference}` : ''}
+                              </p>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold inline-block mt-1 ${
+                                req.status === 'approved'
+                                  ? 'text-[#15803d]'
+                                  : req.status === 'rejected'
+                                  ? 'text-[#b91c1c]'
+                                  : 'text-[#b45309]'
+                              }`}
+                            >
+                              Status: {req.status.toUpperCase()}
+                            </span>
+                          </div>
                         </div>
 
                         {req.status === 'pending' && (
