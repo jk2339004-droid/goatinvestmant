@@ -397,47 +397,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <span className="relative">Sign In to Farm</span>
                   <ArrowRight className="w-4 h-4 relative" />
                 </button>
-
-                {/* One-Tap Saved / Active Member Shortcut */}
-                {activeUsersForQuickAccess.length > 0 && (
-                  <div className="pt-2 border-t border-[#e4ece6] space-y-2">
-                    <p className="text-[11px] font-bold text-[#5c7264]">
-                      One-Tap Member Quick Access
-                    </p>
-                    <div className="space-y-1.5">
-                      {activeUsersForQuickAccess.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            const err = onQuickUserLogin(u.id);
-                            if (err) setErrorMsg(err);
-                          }}
-                          className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#f4faf5] hover:bg-[#e3f4e7] border border-[#cde0d1] flex items-center justify-between gap-2 text-left transition"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <img
-                              src={u.avatarLogo || LOGOS.darkGreenGold}
-                              alt={u.fullName}
-                              className="w-8 h-8 rounded-full object-cover border border-[#16a34a] shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-xs font-extrabold text-[#132a1c] truncate">
-                                {u.fullName} · <span className="font-mono text-[#15803d]">{u.id}</span>
-                              </p>
-                              <p className="text-[11px] text-[#5c7264] tabular-nums truncate">
-                                Wallet: RM {u.walletBalance.toFixed(2)}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-[11px] font-extrabold text-[#14532d] whitespace-nowrap shrink-0">
-                            Enter →
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </form>
             ) : (
               /* ================= TAB 2: UNIQUE & EASY REGISTER FORM ================= */

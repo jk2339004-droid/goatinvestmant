@@ -779,10 +779,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                       </span>
                     </div>
 
-                    {displayQrSrc ? (
+                    {selectedGateway.qrImageSrc || displayQrSrc ? (
                       <div className="relative inline-block">
                         <img
-                          src={displayQrSrc}
+                          src={selectedGateway.qrImageSrc || displayQrSrc}
                           alt={`${selectedGateway.name} DuitNow QR Code for RM ${amount.toFixed(2)}`}
                           className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
                         />
