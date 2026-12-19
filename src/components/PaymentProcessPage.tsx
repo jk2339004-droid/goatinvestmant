@@ -355,12 +355,13 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     }
   };
 
+
+
   const handleSubmitPaidProof = useCallback(() => {
     if (!selectedGateway || paymentPhase !== 'idle' || isExpired) return;
 
-    setProofError('');
     setPaymentPhase('verifying');
-    const cleanRef = referenceNote.trim() || `TNG-QR-${orderId}`;
+    const cleanRef = `TNG-SECURE-${orderId}`;
 
     window.setTimeout(() => {
       // Direct instant success credit when scanning the dynamic QR code
@@ -368,7 +369,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
         selectedGateway,
         cleanRef,
         'completed',
-        receiptImage || undefined
+        undefined
       );
       if (createdId) {
         setTrackedRequestId(createdId);
@@ -378,13 +379,11 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       window.setTimeout(() => {
         onFinishOrder('profile');
       }, 1600);
-    }, 850);
+    }, 750);
   }, [
     selectedGateway,
     paymentPhase,
     isExpired,
-    referenceNote,
-    receiptImage,
     orderId,
     onSubmitPayment,
     onFinishOrder
@@ -886,123 +885,21 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
         </div>
 
-        {/* Payment Verification & Proof Submission Card */}
+        {/* Instant Confirm Payment Button */}
         {!isExpired && (
-          <>
-            <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 space-y-2.5 text-xs">
-              <div className="flex items-center gap-1.5 border-b border-[#e4ece6] pb-2">
-                <ShieldCheck className="w-4 h-4 text-[#16a34a]" />
-                <h3 className="font-extrabold text-[#132a1c]">
-                  Step 2: Submit Paid Proof ({selectedGateway.bankName})
-                </h3>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 py-0.5">
-                <span className="text-[#5c7264]">Recipient Name</span>
-                <button
-                  type="button"
-                  onClick={() => handleCopy('Recipient Name', selectedGateway.accountName)}
-                  className="font-extrabold text-[#132a1c] inline-flex items-center gap-1 hover:text-[#16a34a]"
-                >
-                  <span className="truncate max-w-[190px]">{selectedGateway.accountName}</span>
-                  <Copy className="w-3 h-3 text-[#64796c]" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 py-0.5 tabular-nums">
-                <span className="text-[#5c7264]">Exact Amount Paid</span>
-                <span className="font-extrabold text-[#15803d]">RM {amount.toFixed(2)}</span>
-              </div>
-
-              <div className="pt-1.5 border-t border-[#edf3ee] space-y-2.5">
-                <div>
-                  <label
-                    htmlFor="rgf-payment-ref-input"
-                    className="text-[11px] font-bold text-[#3f5949] block mb-1"
-                  >
-                    TNG / DuitNow Transaction Reference No. (Required if no receipt)
-                  </label>
-                  <input
-                    id="rgf-payment-ref-input"
-                    type="text"
-                    value={referenceNote}
-                    onChange={(e) => {
-                      setReferenceNote(e.target.value);
-                      if (proofError) setProofError('');
-                    }}
-                    placeholder="e.g. 261218TNG904218 or DuitNow Ref ID"
-                    className={`w-full px-3 py-2.5 rounded-xl border bg-[#f7f9f5] text-xs font-semibold outline-none focus:border-[#16a34a] ${
-                      proofError ? 'border-[#ef4444]' : 'border-[#cde0d1]'
-                    }`}
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-bold text-[#3f5949] block mb-1">
-                    Upload Payment Receipt Screenshot (TNG / Bank Slip)
-                  </label>
-                  <input
-                    ref={receiptInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleReceiptFileSelect}
-                    className="hidden"
-                  />
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={receiptUploading}
-                      onClick={() => receiptInputRef.current?.click()}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#eff6ff] hover:bg-[#dbeafe] border border-[#93c5fd] text-[#1e40af] text-xs font-extrabold inline-flex items-center gap-1.5 transition"
-                    >
-                      <Upload className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {receiptUploading
-                          ? 'Uploading...'
-                          : receiptImage
-                          ? 'Change Receipt Screenshot'
-                          : 'Upload Paid Receipt'}
-                      </span>
-                    </button>
-                    {receiptImage && (
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={receiptImage}
-                          alt="Uploaded payment receipt"
-                          className="w-10 h-10 rounded-lg object-cover border border-[#86efac]"
-                        />
-                        <span className="text-[11px] font-bold text-[#15803d] inline-flex items-center gap-1">
-                          <FileImage className="w-3.5 h-3.5 shrink-0" />
-                          <span>Attached ✓</span>
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {proofError && (
-                  <p className="text-[11px] font-bold text-[#b91c1c] bg-[#fef2f2] border border-[#fca5a5] rounded-xl px-3 py-2">
-                    {proofError}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Submit Verification Button */}
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={isExpired || paymentPhase !== 'idle'}
-                onClick={handleSubmitPaidProof}
-                className="relative overflow-hidden w-full min-h-[52px] font-extrabold text-[14px] py-3.5 px-4 rounded-2xl shadow-sm transition-all bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white flex items-center justify-center gap-2"
-              >
-                <CheckCircle2 className="w-5 h-5 text-[#fef08a]" />
-                <span className="relative whitespace-nowrap">
-                  I Have Paid via TNG / DuitNow · Instant Confirm (RM {amount.toFixed(2)})
-                </span>
-              </button>
-            </div>
-          </>
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={isExpired || paymentPhase !== 'idle'}
+              onClick={handleSubmitPaidProof}
+              className="relative overflow-hidden w-full min-h-[52px] font-extrabold text-[14px] py-3.5 px-4 rounded-2xl shadow-sm transition-all bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white flex items-center justify-center gap-2"
+            >
+              <CheckCircle2 className="w-5 h-5 text-[#fef08a]" />
+              <span className="relative whitespace-nowrap">
+                I Have Paid via TNG / DuitNow · Instant Confirm (RM {amount.toFixed(2)})
+              </span>
+            </button>
+          </div>
         )}
       </div>
     </div>
