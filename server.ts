@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -288,6 +289,7 @@ expiryInterval.unref?.();
 
 async function startServer(): Promise<void> {
   const app = express();
+  const httpServer = http.createServer(app);
   app.set('trust proxy', 1);
 
   // Capture raw JSON body for HMAC webhook signature verification
@@ -732,7 +734,10 @@ async function startServer(): Promise<void> {
   // ---------------- Frontend Middleware / Static Serving ----------------
   if (!IS_PROD) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -748,7 +753,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`RGF Merchant Server listening on http://localhost:${PORT}`);
   });
 }
