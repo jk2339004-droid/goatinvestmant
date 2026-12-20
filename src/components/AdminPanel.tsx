@@ -32,8 +32,12 @@ import {
   AlertTriangle,
   Banknote,
   Sparkles,
-  Ticket
+  Ticket,
+  BarChart3
 } from 'lucide-react';
+import { MerchantServerCard } from './MerchantServerCard';
+import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
+import { ServerMerchantOrder } from '../utils/merchantApi';
 import {
   SiteConfig,
   InvestmentTier,
@@ -55,6 +59,7 @@ import {
 import { processUploadedQrImage, isEmvCoPayload } from '../utils/duitnowQr';
 
 type AdminTab =
+  | 'analytics'
   | 'system'
   | 'gateways'
   | 'plans'
@@ -138,6 +143,9 @@ interface AdminPanelProps {
     note?: string
   ) => void;
   onAdminManualPlanCloseBonus: (userId: string, amount: number, note?: string) => void;
+  merchantAdminToken: string | null;
+  setMerchantAdminToken: React.Dispatch<React.SetStateAction<string | null>>;
+  onServerOrderSynced: (order: ServerMerchantOrder) => void;
   onClose: () => void;
   showToast: (msg: string) => void;
 }
@@ -190,11 +198,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   planUpgradeReturns,
   onAdminProcessPlanReturn,
   onAdminManualPlanCloseBonus,
+  merchantAdminToken,
+  setMerchantAdminToken,
+  onServerOrderSynced,
   onClose,
   showToast
 }) => {
   const activeSessionUserId = userProfile?.memberId || managedUsers[0]?.id || 'RGF-5647';
-  const [activeTab, setActiveTab] = useState<AdminTab>('system');
+  const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
   const [adminBalanceInput, setAdminBalanceInput] = useState<string>('500');
   const [selectedUserId, setSelectedUserId] = useState<string>(activeSessionUserId);
   const [selectedChatUserId, setSelectedChatUserId] = useState<string>(activeSessionUserId);
@@ -257,6 +268,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [manualReturnUserId, setManualReturnUserId] = useState<string>(activeSessionUserId);
   const [manualReturnAmount, setManualReturnAmount] = useState<string>('150');
   const [manualReturnNote, setManualReturnNote] = useState<string>('Old Plan Closed Return Bonus');
+  const [spinDisplayDraft, setSpinDisplayDraft] = useState<string>(() =>
+    (siteConfig.dailySpinDisplayPrizes && siteConfig.dailySpinDisplayPrizes.length === 6
+      ? siteConfig.dailySpinDisplayPrizes
+      : [200, 300, 500, 800, 1000, 1200]
+    ).join(', ')
+  );
 
   const pendingModAppsCount = moderatorApplications.filter((a) => a.status === 'pending').length;
   const pendingPlanReturnsCount = planUpgradeReturns.filter((r) => r.status === 'pending').length;
@@ -329,16 +346,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const adminNavTabs = [
     {
+      id: 'analytics' as const,
+      label: 'Analytics & Live',
+      step: 1,
+      desc: 'Daily/Monthly Stats, Users & Activity',
+      icon: BarChart3
+    },
+    {
       id: 'system' as const,
       label: 'Rules & Access',
-      step: 1,
+      step: 2,
       desc: 'Rules, Min Deposit & Credentials',
       icon: Sliders
     },
     {
       id: 'gateways' as const,
       label: `Gateways & QR (${gateways.length})`,
-      step: 2,
+      step: 3,
       desc: 'DuitNow / TNG QR & EMVCo',
       icon: QrCode
     },
@@ -348,7 +372,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         pendingPlanReturnsCount > 0
           ? `Plans (${tiers.length} · ${pendingPlanReturnsCount})`
           : `Plans (${tiers.length})`,
-      step: 3,
+      step: 4,
       desc: 'Packages, Daily Tasks & Plan Returns',
       icon: Layers
     },
@@ -358,21 +382,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         pendingRequests.length > 0
           ? `Users & Finance (${pendingRequests.length})`
           : `Users & Finance (${managedUsers.length})`,
-      step: 4,
+      step: 5,
       desc: 'Deposits, Balances, Ban & Delete',
       icon: Users
     },
     {
       id: 'tasks' as const,
       label: `Tasks (${ranchTasks.length})`,
-      step: 5,
+      step: 6,
       desc: 'Working Hall Tasks & Photos',
       icon: ClipboardCheck
     },
     {
       id: 'cashcodes' as const,
       label: `Cash Codes (${cashCodes.length})`,
-      step: 6,
+      step: 7,
       desc: 'Generate & Track Bonus Codes',
       icon: Banknote
     },
@@ -382,21 +406,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         pendingModAppsCount > 0
           ? `Moderator Jobs (${pendingModAppsCount})`
           : `Moderator Jobs (${moderatorApplications.length})`,
-      step: 7,
+      step: 8,
       desc: '15-Ref Applications & Salaries',
       icon: UserCheck
     },
     {
       id: 'support' as const,
       label: totalUnreadSupport > 0 ? `Live Chat (${totalUnreadSupport})` : 'Live Chat',
-      step: 8,
+      step: 9,
       desc: 'Personal 1-on-1 User Support',
       icon: MessageCircle
     },
     {
       id: 'cms' as const,
       label: 'Frontend CMS',
-      step: 9,
+      step: 10,
       desc: 'Banner, Headlines & Instructions',
       icon: Globe
     }
@@ -653,7 +677,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <div className="bg-white border border-[#cde0d1] rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="bg-[#16a34a] text-white font-extrabold px-2 py-0.5 rounded-lg text-[10px] shrink-0">
-                STEP {currentTabMeta.step} OF 7
+                STEP {currentTabMeta.step} OF {adminNavTabs.length}
               </span>
               <span className="text-xs font-extrabold text-[#132a1c] truncate">
                 {currentTabMeta.desc}
@@ -711,7 +735,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-        {/* ==================== TAB 1: RULES & SYSTEM ==================== */}
+        {/* ==================== TAB 1: ANALYTICS & LIVE DASHBOARD ==================== */}
+        {activeTab === 'analytics' && (
+          <AdminAnalyticsDashboard
+            siteConfig={siteConfig}
+            gateways={gateways}
+            tiers={tiers}
+            requests={requests}
+            transactions={transactions}
+            managedUsers={managedUsers}
+            supportMessages={supportMessages}
+            cashCodes={cashCodes}
+            moderatorApplications={moderatorApplications}
+            managementRanks={managementRanks}
+            planUpgradeReturns={planUpgradeReturns}
+            activeSessionUserId={activeSessionUserId}
+            walletBalance={walletBalance}
+            livestockValue={livestockValue}
+            totalEarnings={totalEarnings}
+            feedingRoundsDone={feedingRoundsDone}
+            onJumpToTab={(tab) => handleTabSelect(tab)}
+            onLoginAsUser={(userId) => {
+              onAdminSwitchActiveUser(userId);
+              onClose();
+            }}
+            onOpenUserChat={(userId) => {
+              setSelectedChatUserId(userId);
+              handleTabSelect('support');
+            }}
+            showToast={showToast}
+          />
+        )}
+
+        {/* ==================== TAB 2: RULES & SYSTEM ==================== */}
         {activeTab === 'system' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
@@ -877,6 +933,136 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     }
                     className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
                   />
+                </div>
+              </div>
+
+              {/* Dedicated VIP Daily Bonus Spin Manager */}
+              <div className="bg-[#fffef5] border border-[#f59e0b]/60 rounded-2xl p-3.5 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-extrabold text-[#92400e] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#d97706]" />
+                      <span>VIP Daily Bonus Spin Settings</span>
+                    </h4>
+                    <p className="text-[10.5px] text-[#78350f]">
+                      Control eligibility, 24h cooldown, actual win RM range &amp; showcase wheel prizes.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onAdminResetDailyProgress}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#fef3c7] hover:bg-[#fde68a] border border-[#f59e0b] text-[#78350f] text-[10.5px] font-extrabold transition"
+                  >
+                    Reset 24h Spin Cooldown
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
+                    <span className="font-bold text-[#132a1c]">Enable Daily Spin</span>
+                    <input
+                      type="checkbox"
+                      checked={siteConfig.dailySpinEnabled !== false}
+                      onChange={(e) => updateConfig('dailySpinEnabled', e.target.checked)}
+                      className="w-4 h-4 accent-[#16a34a]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
+                    <span className="font-bold text-[#92400e]">VIP Only (Paid Plan Required)</span>
+                    <input
+                      type="checkbox"
+                      checked={siteConfig.dailySpinVipOnly !== false}
+                      onChange={(e) => updateConfig('dailySpinVipOnly', e.target.checked)}
+                      className="w-4 h-4 accent-[#d97706]"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Cooldown (Hours)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={168}
+                      value={siteConfig.dailySpinCooldownHours ?? 24}
+                      onChange={(e) =>
+                        updateConfig(
+                          'dailySpinCooldownHours',
+                          Math.max(1, Math.min(168, Number(e.target.value) || 24))
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Min Win (RM)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      value={siteConfig.dailySpinMinWin ?? 2.0}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        updateConfig('dailySpinMinWin', val);
+                        if ((siteConfig.dailySpinMaxWin ?? 5.0) < val) {
+                          updateConfig('dailySpinMaxWin', val);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">Max Win (RM)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      value={siteConfig.dailySpinMaxWin ?? 5.0}
+                      onChange={(e) => {
+                        const val = Math.max(siteConfig.dailySpinMinWin ?? 0, Number(e.target.value) || 0);
+                        updateConfig('dailySpinMaxWin', val);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1">
+                    Wheel Showcase Prizes (6 comma-separated RM values)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={spinDisplayDraft}
+                      onChange={(e) => setSpinDisplayDraft(e.target.value)}
+                      placeholder="200, 300, 500, 800, 1000, 1200"
+                      className="flex-1 px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-mono text-[11px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = spinDisplayDraft
+                          .split(',')
+                          .map((s) => Number(s.trim()))
+                          .filter((n) => !isNaN(n) && n >= 0);
+                        if (parsed.length !== 6) {
+                          showToast('Please enter exactly 6 valid numbers separated by commas.');
+                          return;
+                        }
+                        updateConfig('dailySpinDisplayPrizes', parsed);
+                        setSpinDisplayDraft(parsed.join(', '));
+                        showToast(`Updated wheel display slices: ${parsed.join(', ')}`);
+                      }}
+                      className="px-3 py-2 rounded-xl bg-[#d97706] hover:bg-[#b45309] text-white font-extrabold shrink-0 transition"
+                    >
+                      Save Slices
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[#78350f] mt-1">
+                    Active display: {(siteConfig.dailySpinDisplayPrizes || [200, 300, 500, 800, 1000, 1200]).map((n) => `RM ${n}`).join(' · ')}
+                  </p>
                 </div>
               </div>
 
@@ -1897,6 +2083,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         {/* ==================== TAB 4: DEPOSITS, WITHDRAWALS & MULTI-USER CONTROL ==================== */}
         {activeTab === 'finance' && (
           <div className="space-y-4">
+            <MerchantServerCard
+              merchantAdminToken={merchantAdminToken}
+              setMerchantAdminToken={setMerchantAdminToken}
+              onServerOrderSynced={onServerOrderSynced}
+              showToast={showToast}
+            />
             {/* Multi-User Directory & Add User Bar */}
             <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-3.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e4ece6] pb-3">
@@ -3773,7 +3965,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             src={rank.logoSrc || LOGOS.goldLaurelBadge}
                             alt={rank.title}
                             referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-xl object-cover border border-[#cde0d1] shrink-0 bg-white"
+                            className="w-10 h-10 rounded-xl object-cover object-top border border-[#cde0d1] shrink-0 bg-white"
                           />
                           <div className="min-w-0">
                             <span className="text-[10.5px] font-black text-[#14532d] uppercase">

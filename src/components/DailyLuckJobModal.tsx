@@ -49,6 +49,7 @@ interface DailyLuckJobModalProps {
   transactions: WalletTransaction[];
   checkedInToday: boolean;
   checkInStreak: number;
+  lastSpinAt: number | null;
   lastLuckBonus: number | null;
   onSpinDailyLuck: (prizeAmount: number) => void;
   onSelectTierAction: (tier: InvestmentTier) => void;
@@ -75,34 +76,40 @@ interface DaySpinTier {
   wheelSegments: number[];
 }
 
-function getDayBonusCalculation(day: number, baseCheckInBonus: number): DaySpinTier {
-  const safeBase = Math.max(1, Number(baseCheckInBonus) || 2.5);
-  let multiplier = Number((1 + (day - 1) * 0.05).toFixed(2));
+function getDayBonusCalculation(
+  day: number,
+  spinMinWin: number,
+  displayPrizes: number[]
+): DaySpinTier {
+  const safeBase = Math.max(0, Number(spinMinWin) || 2.0);
+  let multiplier = 1.0;
   let isMilestone = false;
   let milestoneLabel: string | undefined;
 
   if (day === 7) {
-    multiplier = 1.5;
     isMilestone = true;
     milestoneLabel = 'Week 1';
   } else if (day === 14) {
-    multiplier = 2.0;
     isMilestone = true;
     milestoneLabel = 'Week 2';
   } else if (day === 21) {
-    multiplier = 2.5;
     isMilestone = true;
     milestoneLabel = 'Week 3';
   } else if (day === 30) {
-    multiplier = 4.0;
     isMilestone = true;
-    milestoneLabel = 'Day 30 Jackpot';
+    milestoneLabel = 'Day 30 VIP';
   }
 
-  const minPrize = Number((safeBase * multiplier).toFixed(2));
-  const factors = [1.0, 1.25, 1.5, 2.0, 2.5, 3.5];
-  const wheelSegments = factors.map((f) => Number((minPrize * f).toFixed(2)));
-  return { day, multiplier, isMilestone, milestoneLabel, minPrize, wheelSegments };
+  const minPrize = Number(safeBase.toFixed(2));
+  return { day, multiplier, isMilestone, milestoneLabel, minPrize, wheelSegments: displayPrizes };
+}
+
+function formatCooldownTimer(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
@@ -121,6 +128,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   transactions,
   checkedInToday,
   checkInStreak,
+  lastSpinAt,
   lastLuckBonus,
   onSpinDailyLuck,
   onSelectTierAction,
@@ -136,49 +144,78 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   const [wheelAngle, setWheelAngle] = useState<number>(0);
   const [showSpinPopup, setShowSpinPopup] = useState<boolean>(false);
   const [spinPopupWonAmount, setSpinPopupWonAmount] = useState<number | null>(null);
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const wasOpenRef = useRef<boolean>(false);
+
+  const spinEnabled = siteConfig.dailySpinEnabled !== false;
+  const vipOnly = siteConfig.dailySpinVipOnly !== false;
+  const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
+  const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
+  const cooldownMs = cooldownHours * 60 * 60 * 1000;
+  const spinMinWin = Math.max(0, Number(siteConfig.dailySpinMinWin ?? 2.0) || 0);
+  const spinMaxWin = Math.max(spinMinWin, Number(siteConfig.dailySpinMaxWin ?? 5.0) || spinMinWin);
+  const displayPrizes = useMemo(() => {
+    const raw = siteConfig.dailySpinDisplayPrizes;
+    if (Array.isArray(raw) && raw.length === 6 && raw.every((n) => typeof n === 'number' && !isNaN(n) && n >= 0)) {
+      return raw;
+    }
+    return [200, 300, 500, 800, 1000, 1200];
+  }, [siteConfig.dailySpinDisplayPrizes]);
+
+  const remainingSpinMs =
+    lastSpinAt !== null ? Math.max(0, lastSpinAt + cooldownMs - nowTs) : checkedInToday ? cooldownMs : 0;
+  const isSpinCoolingDown = remainingSpinMs > 0;
+  const cooldownLabel = formatCooldownTimer(remainingSpinMs);
+
+  // Tick every second while modal is open so the 24-hour cooldown countdown updates live
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowTs(Date.now());
+    const timer = window.setInterval(() => setNowTs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   const completedCycleDays = useMemo(() => {
     if (checkInStreak <= 0) return 0;
-    return checkedInToday ? ((checkInStreak - 1) % 30) + 1 : checkInStreak % 30;
-  }, [checkInStreak, checkedInToday]);
+    return isSpinCoolingDown ? ((checkInStreak - 1) % 30) + 1 : checkInStreak % 30;
+  }, [checkInStreak, isSpinCoolingDown]);
 
   const currentCycleDay = useMemo(() => {
-    if (checkedInToday) return Math.max(1, completedCycleDays);
+    if (isSpinCoolingDown) return Math.max(1, completedCycleDays);
     return Math.min(30, completedCycleDays + 1);
-  }, [checkedInToday, completedCycleDays]);
+  }, [isSpinCoolingDown, completedCycleDays]);
 
   const thirtyDaySchedule = useMemo(
     () =>
       Array.from({ length: 30 }, (_, idx) =>
-        getDayBonusCalculation(idx + 1, siteConfig.dailyCheckInBonus)
+        getDayBonusCalculation(idx + 1, spinMinWin, displayPrizes)
       ),
-    [siteConfig.dailyCheckInBonus]
+    [spinMinWin, displayPrizes]
   );
 
   const todayCalculation = useMemo(
     () =>
       thirtyDaySchedule[currentCycleDay - 1] ||
-      getDayBonusCalculation(currentCycleDay, siteConfig.dailyCheckInBonus),
-    [thirtyDaySchedule, currentCycleDay, siteConfig.dailyCheckInBonus]
+      getDayBonusCalculation(currentCycleDay, spinMinWin, displayPrizes),
+    [thirtyDaySchedule, currentCycleDay, spinMinWin, displayPrizes]
   );
 
   const thirtyDayMinTotal = useMemo(
-    () => Number(thirtyDaySchedule.reduce((sum, item) => sum + item.minPrize, 0).toFixed(2)),
-    [thirtyDaySchedule]
+    () => Number((spinMinWin * 30).toFixed(2)),
+    [spinMinWin]
   );
 
   // Automatically open the 30-Day Daily Bonus Spin Notification Popup when Daily Try Luck + Job opens
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       setShowSpinPopup(true);
-      setSpinPopupWonAmount(checkedInToday ? (lastLuckBonus ?? todayCalculation.minPrize) : null);
+      setSpinPopupWonAmount(isSpinCoolingDown ? (lastLuckBonus ?? spinMinWin) : null);
     }
     if (!isOpen) {
       setShowSpinPopup(false);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, checkedInToday, lastLuckBonus, todayCalculation.minPrize]);
+  }, [isOpen, isSpinCoolingDown, lastLuckBonus, spinMinWin]);
 
   // Moderator application form state
   const enabledRanks = useMemo(
@@ -279,17 +316,23 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   if (!isOpen) return null;
 
-  const canTryLuckNow =
-    !siteConfig.requirePlanForTasks || (hasDeposited && activePlan !== null);
+  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember);
 
   const handleTryYourLuck = () => {
-    if (isSpinning || checkedInToday) return;
-    if (!canTryLuckNow) return;
+    if (!spinEnabled) {
+      onShowToast('Daily Bonus Spin is currently paused by Admin.');
+      return;
+    }
+    if (vipOnly && !isVipMember) {
+      onShowToast('VIP Only! Purchase a paid plan (R1–R9) to unlock the 24-Hour Bonus Spin.');
+      return;
+    }
+    if (isSpinning || isSpinCoolingDown) return;
 
     setIsSpinning(true);
-    const segments = todayCalculation.wheelSegments;
+    const chosenPrize = Number((Math.random() * (spinMaxWin - spinMinWin) + spinMinWin).toFixed(2));
+    const segments = displayPrizes;
     const chosenIndex = Math.floor(Math.random() * segments.length);
-    const chosenPrize = Number((segments[chosenIndex] || todayCalculation.minPrize).toFixed(2));
 
     const desiredMod = (360 - (chosenIndex * 60 + 30)) % 360;
     const currentMod = ((wheelAngle % 360) + 360) % 360;
@@ -299,6 +342,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
     window.setTimeout(() => {
       setIsSpinning(false);
+      setNowTs(Date.now());
       setSpinPopupWonAmount(chosenPrize);
       onSpinDailyLuck(chosenPrize);
     }, 1850);
@@ -602,15 +646,19 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <span className="text-[11px] font-extrabold text-[#92400e] block">
-                      30-Day Daily Bonus Spin · Day {currentCycleDay} / 30
+                      {vipOnly ? 'VIP Bonus Spin' : 'Daily Bonus Spin'} · Day {currentCycleDay} / 30
                     </span>
-                    <p className="text-xs font-extrabold text-[#132a1c]">
-                      {checkedInToday
-                        ? `Day ${currentCycleDay} Spin Claimed (+RM ${(lastLuckBonus ?? todayCalculation.minPrize).toFixed(2)})`
-                        : `Day ${currentCycleDay} Pool: RM ${todayCalculation.wheelSegments[0].toFixed(2)} – RM ${todayCalculation.wheelSegments[5].toFixed(2)}`}
+                    <p className="text-xs font-extrabold text-[#132a1c] tabular-nums">
+                      {!spinEnabled
+                        ? 'Spin Temporarily Paused by Admin'
+                        : !canTryLuckNow
+                        ? 'VIP Only · Paid Plan Required (Not Free)'
+                        : isSpinCoolingDown
+                        ? `Next Spin in ${cooldownLabel}`
+                        : `Win RM ${spinMinWin.toFixed(2)} – RM ${spinMaxWin.toFixed(2)} Every ${cooldownHours}h`}
                     </p>
                     <p className="text-[10.5px] text-[#78350f]">
-                      30-Day Cycle Guaranteed Min: <strong>RM {thirtyDayMinTotal.toFixed(2)}</strong> · Auto-calculated by day.
+                      30-Day Est. Min: <strong>RM {thirtyDayMinTotal.toFixed(2)}</strong> · Once every {cooldownHours} hours.
                     </p>
                   </div>
 
@@ -618,7 +666,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowSpinPopup(true)}
-                    aria-label="Open 30-Day Spin Wheel"
+                    aria-label="Open VIP Daily Spin Wheel"
                     className="relative w-16 h-16 shrink-0 flex items-center justify-center group"
                   >
                     <svg
@@ -643,7 +691,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         fontWeight="900"
                         fill="#fef08a"
                       >
-                        30D
+                        {vipOnly ? 'VIP' : `${cooldownHours}H`}
                       </text>
                     </svg>
                     <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[9px] border-t-[#dc2626] absolute -top-1 left-1/2 -translate-x-1/2" />
@@ -654,7 +702,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
                   {thirtyDaySchedule.map((item) => {
                     const isDone = item.day <= completedCycleDays;
-                    const isTodayTarget = !checkedInToday && item.day === currentCycleDay;
+                    const isTodayTarget = !isSpinCoolingDown && canTryLuckNow && item.day === currentCycleDay;
                     return (
                       <div
                         key={item.day}
@@ -669,7 +717,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         }`}
                       >
                         <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
-                        <span className="block text-[8.5px] opacity-90">RM{item.minPrize.toFixed(0)}</span>
+                        <span className="block text-[8.5px] opacity-90">RM{spinMinWin.toFixed(0)}–{spinMaxWin.toFixed(0)}</span>
                       </div>
                     );
                   })}
@@ -681,11 +729,15 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     onClick={() => setShowSpinPopup(true)}
                     className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[3px] border-[#052e16] active:border-b active:translate-y-[1px] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
                   >
-                    <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
-                    <span>
-                      {checkedInToday
-                        ? `View 30-Day Spin Wheel (Day ${currentCycleDay}/30 Done ✓)`
-                        : `Open Day ${currentCycleDay}/30 Bonus Spin Wheel`}
+                    {!canTryLuckNow ? <Lock className="w-4 h-4 text-[#fef08a] shrink-0" /> : <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />}
+                    <span className="tabular-nums">
+                      {!spinEnabled
+                        ? 'Spin Currently Paused'
+                        : !canTryLuckNow
+                        ? 'Unlock VIP Bonus Spin (Paid Plan Required)'
+                        : isSpinCoolingDown
+                        ? `Next Spin in ${cooldownLabel} (Day ${currentCycleDay}/30 ✓)`
+                        : `Open Day ${currentCycleDay}/30 VIP Bonus Spin`}
                     </span>
                   </button>
                 </div>
@@ -1204,16 +1256,22 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                               <div className="flex items-start gap-3 min-w-0">
                                 <div className="relative shrink-0">
                                   {rank.logoSrc ? (
-                                    <div className="relative w-12 h-12 rounded-2xl p-[2px] bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d] shadow-xs">
+                                    <div
+                                      className={`relative w-14 h-14 rounded-2xl p-[2.5px] shadow-xs ${
+                                        rankUnlocked
+                                          ? 'bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
+                                          : 'bg-gradient-to-br from-[#94a3b8] via-[#4ade80]/70 to-[#14532d]/85'
+                                      }`}
+                                    >
                                       <img
                                         src={rank.logoSrc}
                                         alt={rank.title}
                                         referrerPolicy="no-referrer"
-                                        className={`w-full h-full rounded-[13px] object-cover ${
-                                          rankUnlocked ? '' : 'opacity-85'
+                                        className={`w-full h-full rounded-[13px] object-cover object-top bg-[#eef3ec] ${
+                                          rankUnlocked ? '' : 'opacity-95'
                                         }`}
                                       />
-                                      <div className="absolute -bottom-1.5 -right-1.5 scale-[0.55] origin-bottom-right">
+                                      <div className="absolute -bottom-1.5 -right-1.5 scale-[0.58] origin-bottom-right">
                                         <ManagementRankInsignia
                                           rankNumber={rank.rankNumber}
                                           unlocked={rankUnlocked}
@@ -1559,17 +1617,17 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
+                    {vipOnly && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#f59e0b] text-white text-[9.5px] font-black uppercase">
+                        VIP ONLY
+                      </span>
+                    )}
                     <span className="px-1.5 py-0.5 rounded bg-[#fef08a] text-[#451a03] text-[9.5px] font-black uppercase">
                       DAY {currentCycleDay} / 30
                     </span>
-                    {todayCalculation.isMilestone && (
-                      <span className="px-1.5 py-0.5 rounded bg-[#f59e0b] text-white text-[9.5px] font-black uppercase">
-                        {todayCalculation.milestoneLabel}
-                      </span>
-                    )}
                   </div>
                   <h4 className="text-[13.5px] font-extrabold leading-tight truncate mt-0.5">
-                    Daily Try Luck · 30-Day Bonus Spin
+                    {vipOnly ? 'VIP Daily Bonus Spin' : 'Daily Bonus Spin'} · Every {cooldownHours}h
                   </h4>
                 </div>
               </div>
@@ -1585,23 +1643,22 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
             {/* Popup Scrollable Content */}
             <div className="p-4 space-y-3.5 overflow-y-auto">
-              {/* Day-by-Day Calculation Banner */}
+              {/* Admin-Managed Daily Bonus & Cooldown Banner */}
               <div className="bg-[#edf6ef] border border-[#b8dfc0] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
                 <div>
                   <span className="text-[10.5px] font-bold text-[#3f5949] block">
-                    Day {currentCycleDay} Calculated Multiplier ({todayCalculation.multiplier}x)
+                    {vipOnly ? 'VIP Spin Win Range' : 'Daily Spin Win Range'}
                   </span>
                   <strong className="text-sm font-extrabold text-[#14532d]">
-                    RM {todayCalculation.wheelSegments[0].toFixed(2)} – RM{' '}
-                    {todayCalculation.wheelSegments[5].toFixed(2)}
+                    RM {spinMinWin.toFixed(2)} – RM {spinMaxWin.toFixed(2)}
                   </strong>
                 </div>
                 <div className="text-right">
                   <span className="text-[10.5px] font-bold text-[#3f5949] block">
-                    30-Day Pool Min
+                    {isSpinCoolingDown ? 'Next Spin In' : 'Spin Interval'}
                   </span>
-                  <strong className="text-sm font-extrabold text-[#15803d]">
-                    RM {thirtyDayMinTotal.toFixed(2)}
+                  <strong className="text-sm font-extrabold text-[#15803d] font-mono">
+                    {isSpinCoolingDown ? cooldownLabel : `Every ${cooldownHours}h`}
                   </strong>
                 </div>
               </div>
@@ -1620,7 +1677,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     }}
                   >
                     <circle cx="100" cy="100" r="96" fill="#14532d" stroke="#eab308" strokeWidth="5" />
-                    {todayCalculation.wheelSegments.map((prize, idx) => {
+                    {displayPrizes.map((prize, idx) => {
                       const startDeg = idx * 60 - 90;
                       const endDeg = startDeg + 60;
                       const midDeg = startDeg + 30;
@@ -1651,7 +1708,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                             fontWeight="900"
                             fill={textColors[idx]}
                           >
-                            RM {prize.toFixed(1)}
+                            RM {Number(prize).toFixed(0)}
                           </text>
                         </g>
                       );
@@ -1680,11 +1737,15 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   </svg>
                 </div>
 
-                {checkedInToday && (spinPopupWonAmount !== null || lastLuckBonus !== null) && (
-                  <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-[#dcfce7] border border-[#86efac] text-center">
+                {isSpinCoolingDown && (spinPopupWonAmount !== null || lastLuckBonus !== null) && (
+                  <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-[#dcfce7] border border-[#86efac] text-center space-y-0.5">
                     <p className="text-xs font-extrabold text-[#14532d] tabular-nums">
-                      🎉 Day {currentCycleDay} Bonus Won: +RM{' '}
-                      {(spinPopupWonAmount ?? lastLuckBonus ?? todayCalculation.minPrize).toFixed(2)} Credited!
+                      Day {currentCycleDay} Bonus Won: +RM{' '}
+                      {(spinPopupWonAmount ?? lastLuckBonus ?? spinMinWin).toFixed(2)} Credited!
+                    </p>
+                    <p className="text-[10.5px] font-bold text-[#15803d] font-mono tabular-nums inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      <span>Next spin unlocks in {cooldownLabel}</span>
                     </p>
                   </div>
                 )}
@@ -1695,7 +1756,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 <div className="flex items-center justify-between text-[11px] font-extrabold text-[#3f5949]">
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5 text-[#16a34a]" />
-                    <span>30-Day Daily Bonus Tracker</span>
+                    <span>30-Day {vipOnly ? 'VIP ' : ''}Bonus Tracker</span>
                   </span>
                   <span className="tabular-nums text-[#15803d]">
                     {completedCycleDays} / 30 Claimed
@@ -1704,7 +1765,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
                   {thirtyDaySchedule.map((item) => {
                     const isDone = item.day <= completedCycleDays;
-                    const isTodayTarget = !checkedInToday && item.day === currentCycleDay;
+                    const isTodayTarget = !isSpinCoolingDown && canTryLuckNow && item.day === currentCycleDay;
                     return (
                       <div
                         key={item.day}
@@ -1719,7 +1780,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         }`}
                       >
                         <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
-                        <span className="block text-[8.5px]">RM{item.minPrize.toFixed(0)}</span>
+                        <span className="block text-[8.5px]">RM{spinMinWin.toFixed(0)}–{spinMaxWin.toFixed(0)}</span>
                       </div>
                     );
                   })}
@@ -1727,11 +1788,27 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
               </div>
 
               {/* Action CTA */}
-              {!canTryLuckNow ? (
+              {!spinEnabled ? (
                 <div className="space-y-2">
-                  <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl px-3 py-2 text-[11px] font-bold text-[#92400e] flex items-center gap-2">
-                    <Lock className="w-4 h-4 shrink-0" />
-                    <span>Activate Free Intern or any R1–R9 Job Position first to spin your 30-Day Bonus!</span>
+                  <div className="bg-[#f1f5f9] border border-[#cbd5e1] rounded-xl px-3 py-2.5 text-[11px] font-bold text-[#334155] flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>Daily Bonus Spin is temporarily paused by Admin. Please check back soon.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSpinPopup(false)}
+                    className="w-full min-h-[42px] rounded-xl bg-[#14532d] text-white text-xs font-extrabold"
+                  >
+                    Close
+                  </button>
+                </div>
+              ) : !canTryLuckNow ? (
+                <div className="space-y-2">
+                  <div className="bg-[#fffbeb] border border-[#f59e0b] rounded-xl px-3 py-2.5 text-[11px] font-bold text-[#92400e] flex items-start gap-2">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>VIP Members Only:</strong> Purchase any paid investment plan (R1–R9) to unlock the {cooldownHours}-hour Bonus Spin. Free / Intern plan cannot spin.
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -1740,9 +1817,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       setActiveTab('jobs');
                       setJobSubTab('farm');
                     }}
-                    className="w-full min-h-[44px] rounded-xl bg-[#14532d] hover:bg-[#166534] text-white text-xs font-extrabold"
+                    className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#b45309] to-[#d97706] hover:from-[#92400e] hover:to-[#b45309] text-white text-xs font-extrabold shadow-xs"
                   >
-                    Activate Free Intern / View Job Levels →
+                    Upgrade to VIP Plan (R1–R9) →
                   </button>
                 </div>
               ) : (
@@ -1750,16 +1827,20 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   <button
                     type="button"
                     onClick={handleTryYourLuck}
-                    disabled={checkedInToday || isSpinning}
+                    disabled={isSpinCoolingDown || isSpinning}
                     className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] disabled:from-[#dce6de] disabled:to-[#dce6de] disabled:text-[#5c7264] border-b-[3px] border-[#052e16] disabled:border-[#c3d3c6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
                   >
-                    <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
-                    <span>
-                      {checkedInToday
-                        ? `Day ${currentCycleDay} Bonus Claimed Today ✓`
+                    {isSpinCoolingDown ? (
+                      <Clock className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
+                    )}
+                    <span className="tabular-nums">
+                      {isSpinCoolingDown
+                        ? `Next Spin in ${cooldownLabel}`
                         : isSpinning
-                        ? 'Spinning Day Bonus Wheel...'
-                        : `Spin Day ${currentCycleDay} Bonus Now`}
+                        ? 'Spinning VIP Bonus Wheel...'
+                        : `Spin Day ${currentCycleDay} VIP Bonus Now`}
                     </span>
                   </button>
                   <button

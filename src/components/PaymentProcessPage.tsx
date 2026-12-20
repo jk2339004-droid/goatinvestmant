@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Download,
@@ -10,9 +12,9 @@ import {
   Globe,
   Loader2,
   Radio,
+  RefreshCw,
   ScanLine,
   ShieldAlert,
-  ShieldCheck,
   Upload,
   Wallet,
   XCircle
@@ -32,6 +34,13 @@ import {
   renderBrandedDuitNowSlipDataUrl,
   renderQrCodeDataUrl
 } from '../utils/duitnowQr';
+import {
+  cancelServerOrder,
+  claimServerOrderPaid,
+  createServerMerchantOrder,
+  fetchServerOrder,
+  ServerMerchantOrder
+} from '../utils/merchantApi';
 
 interface PaymentProcessPageProps {
   orderId: string;
@@ -52,6 +61,7 @@ interface PaymentProcessPageProps {
     mode: 'completed' | 'pending',
     receiptImage?: string
   ) => string | null;
+  onServerOrderPaid?: (order: ServerMerchantOrder) => void;
   showToast: (msg: string) => void;
 }
 
@@ -119,6 +129,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   onBack,
   onFinishOrder,
   onSubmitPayment,
+  onServerOrderPaid,
   showToast
 }) => {
   const enabledGateways = gateways.filter((g) => g.enabled);
@@ -131,19 +142,24 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   const [referenceNote, setReferenceNote] = useState<string>('');
   const [receiptImage, setReceiptImage] = useState<string>('');
   const [receiptUploading, setReceiptUploading] = useState<boolean>(false);
-  const [proofError, setProofError] = useState<string>('');
+  const [showOptionalProof, setShowOptionalProof] = useState<boolean>(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [paymentPhase, setPaymentPhase] = useState<
     'idle' | 'verifying' | 'tracking' | 'success' | 'rejected' | 'expired'
   >('idle');
   const [trackedRequestId, setTrackedRequestId] = useState<string | null>(null);
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
+  const [serverLive, setServerLive] = useState<boolean>(false);
+  const [serverOrder, setServerOrder] = useState<ServerMerchantOrder | null>(null);
+  const [lastCheckedLabel, setLastCheckedLabel] = useState<string>('Connecting to merchant server...');
   const [trackerStatusText, setTrackerStatusText] = useState<string>(
-    'Scan QR in Touch n Go / DuitNow app — selected RM amount auto-fills inside your app.'
+    'Scan this dynamic QR in Touch n Go / DuitNow / MAE — exact RM amount auto-fills inside your app.'
   );
   const [isSavingSlip, setIsSavingSlip] = useState<boolean>(false);
 
   const leftPageAtRef = useRef<number | null>(null);
   const receiptInputRef = useRef<HTMLInputElement | null>(null);
+  const paidHandledRef = useRef<boolean>(false);
 
   const selectedGateway =
     enabledGateways.find((g) => g.id === selectedGwId) || enabledGateways[0] || gateways[0];
@@ -235,8 +251,9 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       leftPageAtRef.current = null;
       if (awaySec >= 2) {
         setTrackerStatusText(
-          'Returned from eWallet app. Upload your TNG/DuitNow receipt or enter Reference ID below before the timer ends.'
+          'Welcome back from your eWallet app. If payment succeeded, tap "I Have Paid" below to register & track confirmation.'
         );
+        setLastCheckedLabel(`Checked ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`);
       }
     };
     document.addEventListener('visibilitychange', onHide);
@@ -260,19 +277,159 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     [requests, trackedRequestId, orderId]
   );
 
+  const applyServerOrderState = useCallback(
+    (order: ServerMerchantOrder) => {
+      setServerOrder(order);
+      if (order.status === 'created' && typeof order.remainingSeconds === 'number') {
+        setSecondsLeft(order.remainingSeconds);
+      }
+
+      if (order.status === 'paid') {
+        setLastCheckedLabel(
+          order.approvalSource === 'webhook'
+            ? 'Confirmed via Gateway Webhook'
+            : 'Confirmed · Paid'
+        );
+        if (!paidHandledRef.current) {
+          paidHandledRef.current = true;
+          onServerOrderPaid?.(order);
+        }
+        setPaymentPhase('success');
+        window.setTimeout(() => {
+          onFinishOrder('profile');
+        }, 2000);
+        return;
+      }
+
+      if (order.status === 'pending') {
+        setPaymentPhase((prev) => (prev === 'idle' || prev === 'verifying' ? 'tracking' : prev));
+        setLastCheckedLabel('Pending · Awaiting Server Confirmation');
+        return;
+      }
+
+      if (order.status === 'rejected') {
+        setPaymentPhase('rejected');
+        setLastCheckedLabel('Rejected · Closed');
+        return;
+      }
+
+      if (order.status === 'expired') {
+        setPaymentPhase('expired');
+        setSecondsLeft(0);
+        setLastCheckedLabel('Expired · Unpaid');
+        setTrackerStatusText(
+          'Order closed automatically by server: timer expired without verified payment. Wallet unchanged.'
+        );
+      }
+    },
+    [onFinishOrder, onServerOrderPaid]
+  );
+
+  // Create authoritative order on Express backend + subscribe to real-time SSE updates
   useEffect(() => {
-    if (paymentPhase !== 'tracking' || !matchedTrackedRequest) return;
-    if (matchedTrackedRequest.status === 'approved') {
+    if (!selectedGateway || !orderId || !memberId) return;
+    let cancelled = false;
+    let es: EventSource | null = null;
+
+    const bootServerOrder = async () => {
+      const created = await createServerMerchantOrder({
+        orderId,
+        userId: memberId,
+        amount,
+        gatewayId: selectedGateway.id,
+        gatewayName: selectedGateway.name,
+        provider: selectedGateway.provider,
+        accountName: selectedGateway.accountName,
+        accountNumber: selectedGateway.accountNumber,
+        ttlSeconds: Math.max(60, countdownSeconds || 600)
+      });
+
+      if (cancelled) return;
+      if (created.ok && created.order) {
+        applyServerOrderState(created.order);
+        setLastCheckedLabel('Server live · Listening');
+
+        try {
+          es = new EventSource(`/api/payments/orders/${encodeURIComponent(orderId)}/stream`);
+          es.onopen = () => {
+            if (!cancelled) {
+              setServerLive(true);
+              setLastCheckedLabel('SSE live · Auto-tracking');
+            }
+          };
+          es.onmessage = (event) => {
+            if (cancelled) return;
+            try {
+              const payload = JSON.parse(event.data);
+              if (payload?.order) {
+                applyServerOrderState(payload.order as ServerMerchantOrder);
+              }
+            } catch {
+              // ignore malformed chunk
+            }
+          };
+          es.onerror = () => {
+            if (!cancelled) {
+              setServerLive(false);
+            }
+          };
+        } catch {
+          setServerLive(false);
+        }
+      } else {
+        setServerLive(false);
+        setLastCheckedLabel('Local fallback active');
+      }
+    };
+
+    void bootServerOrder();
+
+    return () => {
+      cancelled = true;
+      if (es) {
+        es.close();
+      }
+    };
+  }, [orderId, memberId, amount, selectedGateway?.id, countdownSeconds, applyServerOrderState]);
+
+  // Live Auto-Balance Tracker fallback: watches client requests state for cross-tab Admin sync
+  useEffect(() => {
+    if (!matchedTrackedRequest) return;
+    if (
+      matchedTrackedRequest.status === 'approved' &&
+      (paymentPhase === 'tracking' || paymentPhase === 'idle')
+    ) {
       setPaymentPhase('success');
+      setLastCheckedLabel('Confirmed · Paid');
       const timer = window.setTimeout(() => {
         onFinishOrder('profile');
       }, 2200);
       return () => window.clearTimeout(timer);
     }
-    if (matchedTrackedRequest.status === 'rejected') {
+    if (matchedTrackedRequest.status === 'rejected' && paymentPhase === 'tracking') {
       setPaymentPhase('rejected');
+      setLastCheckedLabel('Verification Closed');
     }
   }, [paymentPhase, matchedTrackedRequest, onFinishOrder]);
+
+  // Periodic server poll safety net while open (every 8s)
+  useEffect(() => {
+    if (paymentPhase !== 'idle' && paymentPhase !== 'tracking') return;
+    const pollId = window.setInterval(async () => {
+      const res = await fetchServerOrder(orderId);
+      if (res.ok && res.order) {
+        applyServerOrderState(res.order);
+      } else {
+        const now = new Date().toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit'
+        });
+        setLastCheckedLabel(`Checked ${now}`);
+      }
+    }, 8000);
+    return () => window.clearInterval(pollId);
+  }, [paymentPhase, orderId, applyServerOrderState]);
 
   const parsedQrInfo = useMemo(
     () => (generatedPayload ? parseDuitNowSummary(generatedPayload) : null),
@@ -342,11 +499,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setReceiptUploading(true);
-    setProofError('');
     try {
       const compressed = await compressReceiptImage(file);
       setReceiptImage(compressed);
-      showToast('Payment receipt attached! Click Submit Paid Proof to start live balance tracking.');
+      showToast('Receipt attached! Now tap "I Have Paid" to register verification.');
     } catch {
       showToast('Could not read image file. Please select a valid PNG/JPG receipt.');
     } finally {
@@ -355,39 +511,122 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     }
   };
 
+  const handleManualStatusCheck = async () => {
+    setIsCheckingStatus(true);
+    try {
+      const res = await fetchServerOrder(orderId);
+      const now = new Date().toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      if (res.ok && res.order) {
+        applyServerOrderState(res.order);
+        if (res.order.status === 'paid') {
+          showToast(`Payment confirmed by server for RM ${amount.toFixed(2)}!`);
+        } else if (res.order.status === 'pending') {
+          showToast('Order is Pending server verification. Wallet updates automatically once confirmed.');
+        } else if (res.order.status === 'expired' || res.order.status === 'rejected') {
+          showToast(`Order ${res.order.status}. No wallet credit applied.`);
+        } else {
+          setLastCheckedLabel(`Checked ${now} · Waiting for pay`);
+          showToast('No confirmed payment yet. Scan the QR, pay, then tap I Have Paid.');
+        }
+        return;
+      }
 
+      setLastCheckedLabel(`Checked ${now}`);
+      if (matchedTrackedRequest?.status === 'approved') {
+        setPaymentPhase('success');
+        showToast(`Payment confirmed for RM ${amount.toFixed(2)}!`);
+      } else if (matchedTrackedRequest?.status === 'pending') {
+        setPaymentPhase('tracking');
+        showToast('Order is Pending verification. Balance will update automatically once approved.');
+      } else {
+        showToast('No confirmed transfer detected yet.');
+      }
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
 
-  const handleSubmitPaidProof = useCallback(() => {
+  const handleSubmitPaidProof = useCallback(async () => {
     if (!selectedGateway || paymentPhase !== 'idle' || isExpired) return;
 
     setPaymentPhase('verifying');
-    const cleanRef = `TNG-SECURE-${orderId}`;
+    const cleanRef = referenceNote.trim() || `MERCH-${orderId}`;
 
-    window.setTimeout(() => {
-      // Direct instant success credit when scanning the dynamic QR code
+    // Register authoritative pending claim on the backend server (NEVER self-credits!)
+    const serverRes = await claimServerOrderPaid(orderId, {
+      reference: cleanRef,
+      receiptImage: receiptImage || undefined
+    });
+
+    if (serverRes.ok && serverRes.order) {
+      if (serverRes.order.status === 'paid') {
+        applyServerOrderState(serverRes.order);
+        return;
+      }
       const createdId = onSubmitPayment(
         selectedGateway,
         cleanRef,
-        'completed',
-        undefined
+        'pending',
+        receiptImage || undefined
       );
       if (createdId) {
         setTrackedRequestId(createdId);
       }
+      applyServerOrderState(serverRes.order);
+      return;
+    }
 
+    if (serverRes.order && (serverRes.order.status === 'expired' || serverRes.order.status === 'rejected')) {
+      applyServerOrderState(serverRes.order);
+      showToast(serverRes.error || 'Order closed. Please create a new deposit order.');
+      return;
+    }
+
+    // Fallback when server unreachable: keep strict pending mode (never fake credit when approval required)
+    const fallbackMode: 'completed' | 'pending' = requireDepositApproval ? 'pending' : 'completed';
+    const createdId = onSubmitPayment(
+      selectedGateway,
+      cleanRef,
+      fallbackMode,
+      receiptImage || undefined
+    );
+    if (createdId) {
+      setTrackedRequestId(createdId);
+    }
+
+    if (fallbackMode === 'pending') {
+      setPaymentPhase('tracking');
+      setLastCheckedLabel('Pending · Auto-tracking live');
+    } else {
       setPaymentPhase('success');
+      setLastCheckedLabel('Confirmed · Paid');
       window.setTimeout(() => {
         onFinishOrder('profile');
-      }, 1600);
-    }, 750);
+      }, 1800);
+    }
   }, [
     selectedGateway,
     paymentPhase,
     isExpired,
     orderId,
+    referenceNote,
+    receiptImage,
+    requireDepositApproval,
+    applyServerOrderState,
     onSubmitPayment,
-    onFinishOrder
+    onFinishOrder,
+    showToast
   ]);
+
+  const handleCancelOrder = async () => {
+    await cancelServerOrder(orderId);
+    showToast('Unpaid order cancelled. Wallet balance unchanged.');
+    onFinishOrder('deposit');
+  };
 
   if (!selectedGateway) {
     return (
@@ -408,7 +647,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   }
 
   const theme = getProviderTheme(selectedGateway.provider);
-  const displayQrSrc = qrDataUrl || selectedGateway.qrImageSrc;
+  const activeQrSrc = selectedGateway.qrImageSrc?.trim() || qrDataUrl;
 
   return (
     <div className="space-y-3.5 pb-8 relative">
@@ -455,17 +694,17 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                 <div className="bg-[#f7f9f5] border border-[#cde0d1] rounded-2xl p-3 text-left space-y-2 text-[11.5px]">
                   <div className="flex items-center gap-2 text-[#15803d] font-bold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>1. Dynamic QR Generated (RM {amount.toFixed(2)})</span>
+                    <span>1. Dynamic Auto-Amount QR Created (RM {amount.toFixed(2)})</span>
                   </div>
                   <div className="flex items-center gap-2 text-[#15803d] font-bold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span className="truncate">
-                      2. Proof Submitted ({referenceNote.trim() || 'Receipt Screenshot'})
+                      2. Order Registered ({referenceNote.trim() || `MERCH-${orderId}`})
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-[#b45309] font-extrabold">
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    <span>3. Auto-Tracking Settlement &amp; Balance...</span>
+                    <span>3. Awaiting Merchant / Admin Confirmation...</span>
                   </div>
                 </div>
 
@@ -778,22 +1017,22 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                       </span>
                     </div>
 
-                    {selectedGateway.qrImageSrc || displayQrSrc ? (
+                    {activeQrSrc ? (
                       <div className="relative inline-block">
                         <img
-                          src={selectedGateway.qrImageSrc || displayQrSrc}
-                          alt={`${selectedGateway.name} DuitNow QR Code for RM ${amount.toFixed(2)}`}
+                          src={activeQrSrc}
+                          alt={`${selectedGateway.name} Official QR Code for RM ${amount.toFixed(2)}`}
                           className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
                         />
                       </div>
                     ) : (
                       <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
-                        Preparing Dynamic DuitNow QR...
+                        Preparing Official Merchant QR...
                       </div>
                     )}
 
                     <div className="mt-2.5 py-2 px-3 rounded-xl bg-gradient-to-r from-[#be123c] to-[#d81b60] text-white text-[11px] font-extrabold tracking-wide tabular-nums shadow-2xs">
-                      MALAYSIA NATIONAL QR · RM {amount.toFixed(2)}
+                      {`OFFICIAL MERCHANT QR · RM ${amount.toFixed(2)}`}
                     </div>
                   </div>
                   <p className="mt-2 text-[11px] font-mono font-extrabold text-[#1e3a8a]">
@@ -827,20 +1066,56 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                   </div>
                 )}
 
-                {/* Status Hint Banner */}
-                <div className="w-full bg-gradient-to-br from-[#ecfdf5] to-[#fefce8] border border-[#86efac] rounded-2xl p-3 text-left space-y-1.5">
+            <div className="w-full bg-gradient-to-br from-[#ecfdf5] to-[#fefce8] border border-[#86efac] rounded-2xl p-3 text-left space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#14532d]">
-                      <Radio className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
-                      <span>Strict Payment Verification &amp; Tracking</span>
+                      <Radio className="w-3.5 h-3.5 text-[#16a34a] animate-pulse shrink-0" />
+                      <span>
+                        {serverOrder?.status === 'pending' ||
+                        matchedTrackedRequest?.status === 'pending'
+                          ? 'Order Pending Verification'
+                          : serverLive
+                          ? 'Merchant Server Live (SSE)'
+                          : 'Auto-Merchant Listener Active'}
+                      </span>
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-[#14532d] text-[#fef08a] text-[9.5px] font-extrabold">
-                      PROOF REQUIRED
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold ${
+                        serverOrder?.status === 'pending' ||
+                        matchedTrackedRequest?.status === 'pending'
+                          ? 'bg-[#f59e0b] text-white'
+                          : serverLive
+                          ? 'bg-[#16a34a] text-white'
+                          : 'bg-[#14532d] text-[#fef08a]'
+                      }`}
+                    >
+                      {serverOrder?.status === 'pending' ||
+                      matchedTrackedRequest?.status === 'pending'
+                        ? 'PENDING'
+                        : serverLive
+                        ? 'LIVE'
+                        : 'AUTO-TRACK'}
                     </span>
                   </div>
                   <p className="text-[11px] text-[#3f5949] leading-snug font-semibold">
                     {trackerStatusText}
                   </p>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-mono font-bold text-[#15803d] truncate">
+                      {lastCheckedLabel}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isCheckingStatus}
+                      onClick={() => void handleManualStatusCheck()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-[#86efac] text-[10px] font-extrabold text-[#14532d] hover:bg-[#dcfce7] shrink-0"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${isCheckingStatus ? 'animate-spin' : ''}`}
+                      />
+                      <span>{isCheckingStatus ? 'Checking...' : 'Check Status'}</span>
+                    </button>
+                  </div>
                   <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px] font-bold text-[#14532d]">
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">
                       <Globe className="w-2.5 h-2.5 text-[#0284c7]" />
@@ -848,7 +1123,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">DuitNow</span>
                     <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Maybank MAE</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Alipay+ / QRIS</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Boost / GrabPay</span>
                   </div>
                 </div>
 
@@ -885,19 +1160,94 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
         </div>
 
-        {/* Instant Confirm Payment Button */}
+        {/* Optional Receipt / Ref Attachment Drawer (for faster Admin Verification) */}
+        {!isExpired && (
+          <div className="bg-white border border-[#cde0d1] rounded-2xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowOptionalProof((prev) => !prev)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-extrabold text-[#14532d] hover:bg-[#f4faf5] transition"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <FileImage className="w-3.5 h-3.5 text-[#16a34a]" />
+                <span>
+                  {receiptImage || referenceNote.trim()
+                    ? 'Payment Receipt / Reference Attached ✓'
+                    : 'Add Receipt or Reference ID (Optional)'}
+                </span>
+              </span>
+              {showOptionalProof ? (
+                <ChevronUp className="w-4 h-4 text-[#5c7264]" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[#5c7264]" />
+              )}
+            </button>
+
+            {showOptionalProof && (
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-[#e4ece6] text-left">
+                <input
+                  type="text"
+                  value={referenceNote}
+                  onChange={(e) => setReferenceNote(e.target.value)}
+                  placeholder="Optional: TNG / DuitNow Reference ID"
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7faf7] text-xs font-mono font-bold text-[#132a1c] outline-none focus:border-[#16a34a]"
+                />
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleReceiptFileSelect}
+                  className="hidden"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={receiptUploading}
+                    onClick={() => receiptInputRef.current?.click()}
+                    className="min-h-[40px] px-3 py-2 rounded-xl bg-[#edf6ef] border border-[#b8dfc0] text-[11px] font-extrabold text-[#14532d] inline-flex items-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {receiptUploading
+                        ? 'Uploading...'
+                        : receiptImage
+                        ? 'Change Receipt Screenshot'
+                        : 'Upload Receipt Screenshot'}
+                    </span>
+                  </button>
+                  {receiptImage && (
+                    <img
+                      src={receiptImage}
+                      alt="Attached receipt preview"
+                      className="w-10 h-10 rounded-lg object-cover border border-[#86efac]"
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Primary Merchant Confirmation Action */}
         {!isExpired && (
           <div className="space-y-2">
             <button
               type="button"
               disabled={isExpired || paymentPhase !== 'idle'}
-              onClick={handleSubmitPaidProof}
-              className="relative overflow-hidden w-full min-h-[52px] font-extrabold text-[14px] py-3.5 px-4 rounded-2xl shadow-sm transition-all bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white flex items-center justify-center gap-2"
+              onClick={() => void handleSubmitPaidProof()}
+              className="relative overflow-hidden w-full min-h-[52px] font-extrabold text-[13.5px] py-3.5 px-4 rounded-2xl shadow-sm transition-all bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white flex items-center justify-center gap-2"
             >
-              <CheckCircle2 className="w-5 h-5 text-[#fef08a]" />
-              <span className="relative whitespace-nowrap">
-                I Have Paid via TNG / DuitNow · Instant Confirm (RM {amount.toFixed(2)})
+              <CheckCircle2 className="w-5 h-5 text-[#fef08a] shrink-0" />
+              <span className="relative">
+                I Have Paid · Verify &amp; Track (RM {amount.toFixed(2)})
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCancelOrder()}
+              className="w-full min-h-[40px] rounded-xl text-[11.5px] font-bold text-[#5c7264] hover:text-[#132a1c] hover:bg-[#eef3ec] transition"
+            >
+              Cancel / Pay Later (Wallet unchanged)
             </button>
           </div>
         )}

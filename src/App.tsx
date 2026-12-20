@@ -34,7 +34,11 @@ import {
   Gift,
   TrendingUp,
   BarChart2,
-  Coins
+  Coins,
+  Monitor,
+  ExternalLink,
+  Share,
+  Globe
 } from 'lucide-react';
 import {
   QuickActionIcon,
@@ -56,6 +60,12 @@ import { PaymentProcessPage } from './components/PaymentProcessPage';
 import { AuthScreen } from './components/AuthScreen';
 import { DailyLuckJobModal } from './components/DailyLuckJobModal';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
+import {
+  ackServerOrderCredit,
+  approveAdminServerOrder,
+  rejectAdminServerOrder,
+  ServerMerchantOrder
+} from './utils/merchantApi';
 import {
   LOGOS,
   ScreenView,
@@ -83,7 +93,9 @@ import {
   DEFAULT_USER_PROFILE,
   DEFAULT_MANAGED_USERS,
   DEFAULT_CASH_CODES,
-  DEFAULT_MANAGEMENT_RANKS
+  DEFAULT_MANAGEMENT_RANKS,
+  RANK_ROLE_AVATARS,
+  LEGACY_DEFAULT_RANK_LOGOS
 } from './types/rgf';
 
 const STORAGE_KEY = 'rgf_royal_goat_farm_state_v2';
@@ -128,6 +140,7 @@ interface PersistedAppState {
   earningsClaimedToday: boolean;
   checkedInToday: boolean;
   checkInStreak: number;
+  lastSpinAt?: number | null;
   lastTaskDate: string;
   userProfile: UserProfile;
   managedUsers: ManagedUser[];
@@ -161,6 +174,7 @@ function loadInitialState(): PersistedAppState {
     earningsClaimedToday: false,
     checkedInToday: false,
     checkInStreak: 0,
+    lastSpinAt: null,
     lastTaskDate: todayKey,
     userProfile: DEFAULT_USER_PROFILE,
     managedUsers: DEFAULT_MANAGED_USERS,
@@ -251,9 +265,15 @@ function loadInitialState(): PersistedAppState {
         Array.isArray(parsed.managementRanks) && parsed.managementRanks.length > 0
           ? parsed.managementRanks.map((rank) => {
               const defRank = DEFAULT_MANAGEMENT_RANKS.find((d) => d.id === rank.id);
+              const roleAvatar = RANK_ROLE_AVATARS[rank.id];
+              const isLegacyDefault =
+                !rank.logoSrc || LEGACY_DEFAULT_RANK_LOGOS.has(rank.logoSrc);
               return {
                 ...rank,
-                logoSrc: rank.logoSrc || defRank?.logoSrc || LOGOS.goldLaurelBadge
+                logoSrc:
+                  isLegacyDefault && roleAvatar
+                    ? roleAvatar
+                    : rank.logoSrc || defRank?.logoSrc || roleAvatar || LOGOS.goldLaurelBadge
               };
             })
           : DEFAULT_MANAGEMENT_RANKS,
@@ -265,7 +285,18 @@ function loadInitialState(): PersistedAppState {
       feedingRoundsDone: isNewDay ? 0 : (parsed.feedingRoundsDone ?? 0),
       todayTaskIncome: isNewDay ? 0 : (parsed.todayTaskIncome ?? 0),
       earningsClaimedToday: isNewDay ? false : Boolean(parsed.earningsClaimedToday),
-      checkedInToday: isNewDay ? false : Boolean(parsed.checkedInToday),
+      checkedInToday: (() => {
+        const savedSpinAt =
+          typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null;
+        const cooldownMs =
+          Math.max(1, Number(mergedSiteConfig.dailySpinCooldownHours ?? 24) || 24) * 60 * 60 * 1000;
+        if (savedSpinAt !== null) {
+          return Date.now() - savedSpinAt < cooldownMs;
+        }
+        return isNewDay ? false : Boolean(parsed.checkedInToday);
+      })(),
+      lastSpinAt:
+        typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null,
       lastTaskDate: todayKey,
       userProfile: {
         ...DEFAULT_USER_PROFILE,
@@ -291,7 +322,18 @@ function loadInitialState(): PersistedAppState {
 
 export default function App() {
   const [initialState] = useState<PersistedAppState>(() => loadInitialState());
-  const { isInstallable, isInstalled, isIOS, isInIframe, install: triggerPwaInstall } = usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isCheckingPrompt,
+    isIOS,
+    isInAppBrowser,
+    platform,
+    isInIframe,
+    install: triggerPwaInstall
+  } = usePWAInstall();
+  const [pwaGuideTab, setPwaGuideTab] = useState<'android' | 'ios' | 'desktop'>(platform);
+  const [showManualPwaGuide, setShowManualPwaGuide] = useState<boolean>(false);
   const isOnline = useOnlineStatus();
 
   const [screen, setScreen] = useState<ScreenView>('home');
@@ -340,6 +382,7 @@ export default function App() {
   );
   const [checkedInToday, setCheckedInToday] = useState<boolean>(initialState.checkedInToday);
   const [checkInStreak, setCheckInStreak] = useState<number>(initialState.checkInStreak);
+  const [lastSpinAt, setLastSpinAt] = useState<number | null>(initialState.lastSpinAt ?? null);
   const [lastLuckBonus, setLastLuckBonus] = useState<number | null>(null);
   const [lastTaskDate, setLastTaskDate] = useState<string>(initialState.lastTaskDate);
 
@@ -350,6 +393,8 @@ export default function App() {
   const [adminPasscodeInput, setAdminPasscodeInput] = useState<string>('');
   const [showLoginPass, setShowLoginPass] = useState<boolean>(false);
   const [adminLoginError, setAdminLoginError] = useState<string>('');
+  // Memory-only Bearer token for backend merchant payment admin actions (never stored in localStorage)
+  const [merchantAdminToken, setMerchantAdminToken] = useState<string | null>(null);
 
   // Income / Ranch screen state
   const [incomeTab, setIncomeTab] = useState<'dairy' | 'breeding'>('dairy');
@@ -368,6 +413,7 @@ export default function App() {
   const [amountInput, setAmountInput] = useState<string>('150');
   const [withdrawAccountName, setWithdrawAccountName] = useState<string>('');
   const [withdrawAccountNumber, setWithdrawAccountNumber] = useState<string>('');
+  const [selectedBoundAccId, setSelectedBoundAccId] = useState<string>('');
   const [withdrawFundPassword, setWithdrawFundPassword] = useState<string>('');
   const [showWithdrawGuideBanner, setShowWithdrawGuideBanner] = useState<boolean>(true);
   const [selectedGatewayId, setSelectedGatewayId] = useState<string>(
@@ -462,6 +508,7 @@ export default function App() {
         earningsClaimedToday,
         checkedInToday,
         checkInStreak,
+        lastSpinAt,
         lastTaskDate,
         userProfile,
         managedUsers,
@@ -496,6 +543,7 @@ export default function App() {
     earningsClaimedToday,
     checkedInToday,
     checkInStreak,
+    lastSpinAt,
     lastTaskDate,
     userProfile,
     managedUsers,
@@ -798,6 +846,26 @@ export default function App() {
     showToast(`Cleared personal chat for ${uid}.`);
   };
 
+  useEffect(() => {
+    setPwaGuideTab(platform);
+  }, [platform]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isInIframe || isInstalled) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('install') === '1') {
+        setActiveModal('download');
+        params.delete('install');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, [isInIframe, isInstalled]);
+
   const handleDownloadAppClick = async () => {
     if (isInstalled) {
       showToast('RGF Royal Goat Farm PWA is already installed on your device!');
@@ -896,23 +964,33 @@ export default function App() {
   useEffect(() => {
     const checkDayRollover = () => {
       const todayKey = getTodayDateKey();
+      const cooldownMs =
+        Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24) * 60 * 60 * 1000;
+      const spinCooldownElapsed = lastSpinAt === null || Date.now() - lastSpinAt >= cooldownMs;
+      if (spinCooldownElapsed && checkedInToday && lastSpinAt !== null) {
+        setCheckedInToday(false);
+      }
       if (lastTaskDate !== todayKey) {
         setLastTaskDate(todayKey);
         setFeedingRoundsDone(0);
         setTodayTaskIncome(0);
         setEarningsClaimedToday(false);
-        setCheckedInToday(false);
+        if (spinCooldownElapsed) {
+          setCheckedInToday(false);
+        }
         setRanchTasks((prev) =>
           prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
         );
       }
     };
     window.addEventListener('focus', checkDayRollover);
+    const interval = window.setInterval(checkDayRollover, 30000);
     return () => {
       window.removeEventListener('focus', checkDayRollover);
+      window.clearInterval(interval);
       processingTimersRef.current.forEach((id) => window.clearTimeout(id));
     };
-  }, [lastTaskDate]);
+  }, [lastTaskDate, lastSpinAt, checkedInToday, siteConfig.dailySpinCooldownHours]);
 
   // Trigger Order Processing / Feeding Task flow (Strictly Plan, Deposit & Single-Flight Gated)
   const handleStartFeedingWork = () => {
@@ -1118,23 +1196,39 @@ export default function App() {
   };
 
   const handleDailyCheckIn = (prizeAmount?: number) => {
-    if (siteConfig.requirePlanForTasks && (!hasDeposited || !activePlan)) {
+    if (siteConfig.dailySpinEnabled === false) {
+      showToast('Daily Bonus Spin is currently paused by Admin.');
+      return;
+    }
+    const vipOnly = siteConfig.dailySpinVipOnly !== false;
+    const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
+    if (vipOnly && !isVipMember) {
       showToast(
-        !hasDeposited
-          ? 'Deposit or activate a Job Position first to spin Daily Try Luck.'
-          : 'Activate a Job Position first to claim Daily Try Luck bonus.'
+        'VIP Only! Purchase a paid plan (R1–R9) to unlock the 24-Hour Bonus Spin. Free plan cannot spin.'
       );
       return;
     }
-    if (checkedInToday) {
-      showToast('Already spun Daily Try Luck today!');
+    const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
+    const cooldownMs = cooldownHours * 60 * 60 * 1000;
+    const now = Date.now();
+    if (lastSpinAt !== null && now - lastSpinAt < cooldownMs) {
+      const remSec = Math.ceil((lastSpinAt + cooldownMs - now) / 1000);
+      const hrs = Math.floor(remSec / 3600);
+      const mins = Math.floor((remSec % 3600) / 60);
+      showToast(
+        `Next VIP Bonus Spin available in ${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m (once every ${cooldownHours}h).`
+      );
       return;
     }
-    const bonus =
-      typeof prizeAmount === 'number' && prizeAmount > 0
-        ? Number(prizeAmount.toFixed(2))
-        : siteConfig.dailyCheckInBonus;
+    const minWin = Math.max(0, Number(siteConfig.dailySpinMinWin ?? 2.0) || 0);
+    const maxWin = Math.max(minWin, Number(siteConfig.dailySpinMaxWin ?? 5.0) || minWin);
+    const rawBonus =
+      typeof prizeAmount === 'number' && !isNaN(prizeAmount) && prizeAmount > 0
+        ? prizeAmount
+        : Math.random() * (maxWin - minWin) + minWin;
+    const bonus = Number(Math.min(maxWin, Math.max(minWin, rawBonus)).toFixed(2));
     const cycleDay = (checkInStreak % 30) + 1;
+    setLastSpinAt(now);
     setCheckedInToday(true);
     setCheckInStreak((s) => s + 1);
     setLastLuckBonus(bonus);
@@ -1142,16 +1236,16 @@ export default function App() {
     setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
     setTransactions((prev) => [
       {
-        id: String(Date.now()),
+        id: String(now),
         type: 'Task Reward',
         amount: bonus,
-        method: `Daily Try Luck · Day ${cycleDay}/30 Spin Bonus`,
-        date: 'Today',
+        method: `VIP Daily Spin · Day ${cycleDay}/30 Bonus`,
+        date: 'Just now',
         status: 'Approved'
       },
       ...prev
     ]);
-    showToast(`Day ${cycleDay}/30 Lucky Spin! RM ${bonus.toFixed(2)} credited to your Wallet.`);
+    showToast(`VIP Day ${cycleDay}/30 Spin! +RM ${bonus.toFixed(2)} credited. Next spin in ${cooldownHours}h.`);
   };
 
   const computeOldPlanCloseReturn = (oldPlan: InvestmentTier, unclaimedProfitToday: number) => {
@@ -1468,12 +1562,16 @@ export default function App() {
     }
 
     // Withdraw flow
-    const methodLabel = activeGateway ? activeGateway.name : 'DuitNow / Bank Transfer';
-    const holderName = boundForActiveGateway
-      ? boundForActiveGateway.accountName
+    const chosenBoundAcc = selectedBoundAccId
+      ? userProfile.boundAccounts.find((b) => b.id === selectedBoundAccId) || null
+      : null;
+    const activeBoundAcc = chosenBoundAcc || boundForActiveGateway || userProfile.boundAccounts[0] || null;
+    const methodLabel = activeBoundAcc ? activeBoundAcc.gatewayName : (activeGateway ? activeGateway.name : 'DuitNow / Bank Transfer');
+    const holderName = activeBoundAcc
+      ? activeBoundAcc.accountName
       : withdrawAccountName.trim();
-    const accountNum = boundForActiveGateway
-      ? boundForActiveGateway.accountNumber
+    const accountNum = activeBoundAcc
+      ? activeBoundAcc.accountNumber
       : withdrawAccountNumber.trim();
     const nowStamp = new Date().toLocaleString('en-GB', {
       month: '2-digit',
@@ -1637,10 +1735,140 @@ export default function App() {
     return reqId;
   };
 
+  // ==================== SERVER-AUTHORITATIVE MERCHANT PAYMENT SYNC ====================
+  const handleServerOrderPaid = (order: ServerMerchantOrder) => {
+    if (order.status !== 'paid') return;
+
+    const existingReq = requests.find(
+      (r) => r.orderId === order.orderId && r.type === 'deposit'
+    );
+    const alreadyCredited = Boolean(
+      existingReq?.status === 'approved' || order.userWalletCreditedAt
+    );
+
+    const nowStamp = new Date().toLocaleString('en-GB', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const reqId = existingReq?.id || order.requestId || `REQ-${Date.now()}`;
+
+    if (!alreadyCredited) {
+      let updatedBal: number | undefined;
+      if (order.userId === userProfile.memberId && !activeUserDeleted) {
+        updatedBal = Number((walletBalance + order.amount).toFixed(2));
+        setWalletBalance(updatedBal);
+        setHasDeposited(true);
+      } else {
+        const target = managedUsers.find((u) => u.id === order.userId);
+        updatedBal = target
+          ? Number((target.walletBalance + order.amount).toFixed(2))
+          : undefined;
+        setManagedUsers((prev) =>
+          prev.map((u) =>
+            u.id === order.userId
+              ? { ...u, walletBalance: Number((u.walletBalance + order.amount).toFixed(2)) }
+              : u
+          )
+        );
+      }
+
+      const nextReqs: DepositWithdrawRequest[] = existingReq
+        ? requests.map((r) =>
+            r.id === existingReq.id ? { ...r, status: 'approved' as const } : r
+          )
+        : [
+            {
+              id: reqId,
+              orderId: order.orderId,
+              userId: order.userId,
+              type: 'deposit',
+              amount: order.amount,
+              method: order.gatewayName,
+              status: 'approved',
+              date: nowStamp,
+              reference: order.reference
+            },
+            ...requests
+          ];
+
+      setRequests(nextReqs);
+      setTransactions((prev) => {
+        const hasTx = prev.some((t) => t.id === reqId);
+        if (hasTx) {
+          return prev.map((t) =>
+            t.id === reqId ? { ...t, status: 'Approved' as const } : t
+          );
+        }
+        return [
+          {
+            id: reqId,
+            type: 'Recharge',
+            amount: order.amount,
+            method: order.gatewayName,
+            date: nowStamp,
+            status: 'Approved',
+            reference: order.reference
+          },
+          ...prev
+        ];
+      });
+
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+          ch.postMessage({
+            type: 'requests_sync',
+            requests: nextReqs,
+            approvedReqId: reqId,
+            approvedUserId: order.userId,
+            newWalletBalance: updatedBal
+          });
+          ch.close();
+        }
+      } catch {
+        // ignore broadcast errors
+      }
+
+      void ackServerOrderCredit(order.orderId);
+      showToast(
+        `Payment confirmed! +RM ${order.amount.toFixed(2)} credited via ${order.gatewayName}.`
+      );
+    }
+  };
+
+  const handleServerOrderSynced = (order: ServerMerchantOrder) => {
+    if (order.status === 'paid') {
+      handleServerOrderPaid(order);
+      return;
+    }
+    if (order.status === 'rejected') {
+      const existingReq = requests.find(
+        (r) => r.orderId === order.orderId && r.type === 'deposit'
+      );
+      if (existingReq && existingReq.status === 'pending') {
+        const nextReqs = requests.map((r) =>
+          r.id === existingReq.id ? { ...r, status: 'rejected' as const } : r
+        );
+        setRequests(nextReqs);
+        setTransactions((prev) =>
+          prev.map((tx) =>
+            tx.id === existingReq.id ? { ...tx, status: 'Rejected' as const } : tx
+          )
+        );
+      }
+    }
+  };
+
   // ==================== ADMIN ACTION HANDLERS ====================
   const handleApproveRequest = (reqId: string) => {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
+
+    if (req.type === 'deposit' && req.orderId && merchantAdminToken) {
+      void approveAdminServerOrder(merchantAdminToken, req.orderId);
+    }
 
     const nextReqs = requests.map((r) =>
       r.id === reqId ? { ...r, status: 'approved' as const } : r
@@ -1693,6 +1921,10 @@ export default function App() {
   const handleRejectRequest = (reqId: string) => {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
+
+    if (req.type === 'deposit' && req.orderId && merchantAdminToken) {
+      void rejectAdminServerOrder(merchantAdminToken, req.orderId);
+    }
 
     const nextReqs = requests.map((r) =>
       r.id === reqId ? { ...r, status: 'rejected' as const } : r
@@ -1929,6 +2161,7 @@ export default function App() {
     setRequests([]);
     setEarningsClaimedToday(false);
     setCheckedInToday(false);
+    setLastSpinAt(null);
     setCheckInStreak(0);
     setRanchTasks(DEFAULT_RANCH_TASKS);
     showToast('User account reset to RM 0.00 (No Deposit / Locked).');
@@ -1938,11 +2171,12 @@ export default function App() {
     setFeedingRoundsDone(0);
     setEarningsClaimedToday(false);
     setCheckedInToday(false);
+    setLastSpinAt(null);
     setTodayTaskIncome(0);
     setRanchTasks((prev) =>
       prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
     );
-    showToast('Reset daily feeding rounds & Working Hall task progress.');
+    showToast('Reset daily feeding rounds, Working Hall tasks & 24h spin cooldown.');
   };
 
   const handleRedeemCashCode = (rawCode: string) => {
@@ -2592,6 +2826,7 @@ export default function App() {
     setLivestockValue(0);
     setEarningsClaimedToday(false);
     setCheckedInToday(false);
+    setLastSpinAt(null);
     setRanchTasks(DEFAULT_RANCH_TASKS);
 
     const welcomeMsg: SupportChatMessage = {
@@ -2766,6 +3001,9 @@ export default function App() {
           planUpgradeReturns={planUpgradeReturns}
           onAdminProcessPlanReturn={handleAdminProcessPlanReturn}
           onAdminManualPlanCloseBonus={handleAdminManualPlanCloseBonus}
+          merchantAdminToken={merchantAdminToken}
+          setMerchantAdminToken={setMerchantAdminToken}
+          onServerOrderSynced={handleServerOrderSynced}
           onClose={() => {
             setAdminOpen(false);
             exitAdminUrl();
@@ -2785,6 +3023,250 @@ export default function App() {
   ).length;
   const activeUserChatMessages = supportMessages.filter(
     (m) => (m.userId || userProfile.memberId) === userProfile.memberId
+  );
+
+  const topLevelInstallUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/?install=1` : '/?install=1';
+
+  const runDirectPwaInstall = async () => {
+    const outcome = await triggerPwaInstall();
+    if (outcome === 'accepted') {
+      setActiveModal(null);
+      showToast('RGF Royal Goat Farm App installed successfully!');
+    } else if (outcome === 'unavailable') {
+      setShowManualPwaGuide(true);
+    }
+  };
+
+  const downloadAppModal = activeModal === 'download' && (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white w-full sm:max-w-[400px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl text-center animate-pop-in">
+        {/* Top Gradient Brand Banner */}
+        <div className="bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] px-4 py-3.5 text-white flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/pwa-192x192.png"
+              alt="RGF App"
+              className="w-8 h-8 rounded-xl border border-amber-300 object-cover bg-white shrink-0"
+            />
+            <div className="text-left min-w-0">
+              <h3 className="text-sm font-extrabold leading-tight truncate">
+                Download Our App
+              </h3>
+              <p className="text-[10.5px] text-emerald-100/90 truncate">
+                Official RGF · All Devices (PWA)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveModal(null)}
+            aria-label="Close Download Our App modal"
+            className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[78vh] overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-[#f7f9f5]">
+          {/* App Preview Card (clicking card also fires native install prompt when ready) */}
+          <div
+            onClick={() => {
+              if (isInstallable && !isInstalled) {
+                void runDirectPwaInstall();
+              }
+            }}
+            className={`bg-white border border-[#cde0d1] rounded-2xl p-3.5 flex items-center gap-3.5 text-left shadow-xs ${
+              isInstallable && !isInstalled ? 'cursor-pointer hover:border-[#16a34a] transition' : ''
+            }`}
+          >
+            <div className="relative shrink-0">
+              <img
+                src="/pwa-192x192.png"
+                alt="RGF App Icon"
+                className="w-[64px] h-[64px] rounded-2xl object-cover border-2 border-[#16a34a] shadow-md"
+              />
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-md bg-[#14532d] text-[#fef08a] text-[8px] font-black whitespace-nowrap border border-[#facc15]/60">
+                PWA APP
+              </span>
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <span className="inline-block px-2 py-0.5 rounded bg-[#dcfce7] text-[#14532d] text-[9px] font-black">
+                {isInstallable
+                  ? 'READY TO INSTALL'
+                  : isInstalled
+                  ? 'INSTALLED'
+                  : 'ALL-DEVICE BUILD'}
+              </span>
+              <p className="text-sm font-extrabold text-[#132a1c] leading-tight truncate">
+                RGF · Royal Goat Farm
+              </p>
+              <p className="text-[11px] text-[#5c7264] leading-snug">
+                1-Tap Launch · Full-Screen UI · Offline Ready
+              </p>
+            </div>
+          </div>
+
+          {isInstalled ? (
+            <div className="bg-[#dcfce7] border border-[#86efac] rounded-2xl p-3.5 text-xs font-extrabold text-[#14532d] flex items-center justify-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#16a34a] shrink-0" />
+              <span>RGF App is already installed on this device!</span>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {/* Primary Auto / 1-Tap Action */}
+              {isInstallable ? (
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void runDirectPwaInstall()}
+                    className="relative overflow-hidden w-full min-h-[50px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-sm py-3.5 px-4 rounded-2xl inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                  >
+                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    <Download className="w-4 h-4 relative shrink-0" />
+                    <span className="relative">Install App Now (1-Tap)</span>
+                  </button>
+                  <p className="text-[10.5px] text-[#5c7264]">
+                    Tap once above to open your device&apos;s official install popup immediately.
+                  </p>
+                </div>
+              ) : isInIframe ? (
+                <div className="space-y-1.5">
+                  <a
+                    href={topLevelInstallUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="relative overflow-hidden w-full min-h-[50px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 px-4 rounded-2xl inline-flex items-center justify-center gap-2 shadow-md transition-all"
+                  >
+                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    <ExternalLink className="w-4 h-4 relative shrink-0" />
+                    <span className="relative">Launch &amp; Auto-Install PWA App</span>
+                  </a>
+                  <p className="text-[10.5px] text-[#5c7264]">
+                    Opens directly in your main browser so 1-tap install activates automatically.
+                  </p>
+                </div>
+              ) : isCheckingPrompt ? (
+                <div className="w-full min-h-[50px] rounded-2xl bg-[#eef7f0] border border-[#b7dcc1] px-4 py-3 text-xs font-extrabold text-[#14532d] flex items-center justify-center gap-2">
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-[#16a34a] border-t-transparent animate-spin shrink-0" />
+                  <span>Preparing automatic installer…</span>
+                </div>
+              ) : isIOS ? (
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 text-left space-y-1.5 text-[11.5px] text-[#3f5949]">
+                  <p className="font-extrabold text-[#14532d] flex items-center gap-1.5">
+                    <Share className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
+                    <span>iPhone / iPad Quick Install (Safari)</span>
+                  </p>
+                  <p>
+                    Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 text-left space-y-1.5 text-[11.5px] text-[#3f5949]">
+                  <p className="font-extrabold text-[#14532d]">
+                    Install from your browser menu
+                  </p>
+                  <p>
+                    Your browser already holds the install button: tap <strong>Install (⊕)</strong> in the address bar or menu <strong>⋮ → Install app</strong>.
+                  </p>
+                </div>
+              )}
+
+              {/* In-App Browser Notice */}
+              {isInAppBrowser && (
+                <div className="bg-[#fef3c7] border border-[#f59e0b]/45 rounded-xl p-2.5 text-left flex items-start gap-2 text-[11px] text-[#78350f]">
+                  <Globe className="w-4 h-4 shrink-0 mt-0.5 text-[#b45309]" />
+                  <span>
+                    In-app browser detected. Tap <strong>⋮ / Share</strong> →{' '}
+                    <strong>Open in Chrome / Safari</strong> to install automatically.
+                  </span>
+                </div>
+              )}
+
+              {/* Collapsible Manual Steps (hidden by default so launch flow stays clean) */}
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowManualPwaGuide((prev) => !prev)}
+                  className="text-[11px] font-bold text-[#15803d] hover:text-[#14532d] underline underline-offset-2"
+                >
+                  {showManualPwaGuide
+                    ? 'Hide manual browser steps'
+                    : 'Manual steps (Android · iPhone · PC)'}
+                </button>
+              </div>
+
+              {showManualPwaGuide && (
+                <div className="space-y-2 text-left pt-1">
+                  <div className="grid grid-cols-3 gap-1.5 bg-[#e6efe8] p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setPwaGuideTab('android')}
+                      className={`min-h-[34px] rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-all ${
+                        pwaGuideTab === 'android'
+                          ? 'bg-[#14532d] text-white shadow-xs'
+                          : 'text-[#3f5949] hover:text-[#14532d]'
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                      <span>Android</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPwaGuideTab('ios')}
+                      className={`min-h-[34px] rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-all ${
+                        pwaGuideTab === 'ios'
+                          ? 'bg-[#14532d] text-white shadow-xs'
+                          : 'text-[#3f5949] hover:text-[#14532d]'
+                      }`}
+                    >
+                      <Share className="w-3.5 h-3.5 shrink-0" />
+                      <span>iPhone/iPad</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPwaGuideTab('desktop')}
+                      className={`min-h-[34px] rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-all ${
+                        pwaGuideTab === 'desktop'
+                          ? 'bg-[#14532d] text-white shadow-xs'
+                          : 'text-[#3f5949] hover:text-[#14532d]'
+                      }`}
+                    >
+                      <Monitor className="w-3.5 h-3.5 shrink-0" />
+                      <span>PC / Mac</span>
+                    </button>
+                  </div>
+
+                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-3 space-y-1.5 text-[11px] text-[#3f5949] leading-snug">
+                    {pwaGuideTab === 'android' && (
+                      <>
+                        <p className="font-extrabold text-[#14532d]">Android (Chrome / Samsung / Edge)</p>
+                        <p><strong>1.</strong> Tap menu (<strong>⋮</strong>) top-right → <strong>Install app</strong> / <strong>Add to Home screen</strong>.</p>
+                        <p><strong>2.</strong> Confirm <strong>Install</strong>.</p>
+                      </>
+                    )}
+                    {pwaGuideTab === 'ios' && (
+                      <>
+                        <p className="font-extrabold text-[#14532d]">iPhone / iPad (Safari)</p>
+                        <p><strong>1.</strong> Tap <strong>Share</strong> icon in Safari.</p>
+                        <p><strong>2.</strong> Tap <strong>Add to Home Screen</strong> → <strong>Add</strong>.</p>
+                      </>
+                    )}
+                    {pwaGuideTab === 'desktop' && (
+                      <>
+                        <p className="font-extrabold text-[#14532d]">Windows / Mac / Chromebook</p>
+                        <p><strong>1.</strong> Click <strong>Install (⊕)</strong> in the address bar (or menu <strong>⋮ → Apps → Install</strong>).</p>
+                        <p><strong>2.</strong> Click <strong>Install</strong>.</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 
   if (siteConfig.maintenanceMode) {
@@ -2861,6 +3343,7 @@ export default function App() {
     return (
       <>
         {adminAuthModal}
+        {downloadAppModal}
         {toast && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[450px] z-[70] bg-[#14532d] text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 border border-emerald-400/30">
             <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
@@ -2873,6 +3356,8 @@ export default function App() {
           onLogin={handleUserLogin}
           onQuickUserLogin={handleQuickUserLogin}
           onRegister={handleUserRegister}
+          onOpenDownloadApp={handleDownloadAppClick}
+          isPwaInstalled={isInstalled}
         />
       </>
     );
@@ -5459,6 +5944,26 @@ export default function App() {
                             )}
                           </div>
 
+                        {userProfile.boundAccounts.length > 0 && (
+                          <div className="mb-2">
+                            <label className="text-[11px] font-bold text-[#3f5949] block mb-1">
+                              Select from Bound Accounts ({userProfile.boundAccounts.length})
+                            </label>
+                            <select
+                              value={selectedBoundAccId}
+                              onChange={(e) => setSelectedBoundAccId(e.target.value)}
+                              className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white text-xs font-bold text-[#132a1c] outline-none"
+                            >
+                              <option value="">-- Choose Bound Withdrawal Account --</option>
+                              {userProfile.boundAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.gatewayName} - {acc.accountName} ({acc.accountNumber})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
                           {boundForActiveGateway ? (
                             <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl px-3 py-2.5 space-y-0.5 text-xs">
                               <p className="font-extrabold text-[#132a1c]">{boundForActiveGateway.accountName}</p>
@@ -5545,7 +6050,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Editable Large Amount Box */}
+                    {/* Editable / Preset Large Amount Box */}
                     <div className="bg-white border-2 border-[#c7dfd0] border-b-[3px] focus-within:border-[#22c55e] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-2xs transition">
                       <span className="text-sm font-extrabold text-[#14532d] bg-[#edf6ef] px-2.5 py-1 rounded-lg">
                         RM
@@ -5553,10 +6058,15 @@ export default function App() {
                       <input
                         type="number"
                         min="1"
+                        readOnly={isWithdrawPage}
                         value={amountInput}
-                        onChange={(e) => setAmountInput(e.target.value)}
-                        className="w-full text-xl font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums text-center pr-8"
-                        placeholder="Enter amount"
+                        onChange={(e) => {
+                          if (!isWithdrawPage) setAmountInput(e.target.value);
+                        }}
+                        className={`w-full text-xl font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums text-center pr-8 ${
+                          isWithdrawPage ? 'cursor-pointer select-none text-[#15803d]' : ''
+                        }`}
+                        placeholder={isWithdrawPage ? 'Select preset amount below' : 'Enter amount'}
                       />
                     </div>
 
@@ -5790,6 +6300,7 @@ export default function App() {
                 navigateTo(destination);
               }}
               onSubmitPayment={handleCompleteGatewayPayment}
+              onServerOrderPaid={handleServerOrderPaid}
               showToast={showToast}
             />
           )}
@@ -5894,6 +6405,7 @@ export default function App() {
           transactions={transactions}
           checkedInToday={checkedInToday}
           checkInStreak={checkInStreak}
+          lastSpinAt={lastSpinAt}
           lastLuckBonus={lastLuckBonus}
           onSpinDailyLuck={handleDailyCheckIn}
           onSelectTierAction={(tier) => activateOrAutoBuyTier(tier)}
@@ -6119,14 +6631,23 @@ export default function App() {
                 <p>
                   Members participate in daily Suapan feeding verification tasks and co-own healthy goat herds generating transparent daily returns up to 14.5% APY.
                 </p>
-                <div className="rounded-2xl overflow-hidden border border-[#dce6de] bg-[#f7f9f5] p-1.5">
+                <div className="rounded-2xl overflow-hidden border border-[#dce6de] bg-[#f7f9f5] p-1.5 space-y-2">
+                  <img
+                    src={LOGOS.staffScheduleNotice}
+                    alt="RGF Jadual Pengeluaran Staf RS"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto rounded-xl object-contain"
+                  />
+                  <p className="text-[10px] font-bold text-[#14532d] text-center">
+                    Jadual Pengeluaran Staf RS (RGF-FN-2027-001)
+                  </p>
                   <img
                     src={LOGOS.farmLicenceCert}
                     alt="RGF Royal Goat Farm Operation Licence RGF-2030-001"
                     referrerPolicy="no-referrer"
                     className="w-full h-auto rounded-xl object-contain"
                   />
-                  <p className="text-[10px] font-bold text-[#14532d] text-center mt-1.5">
+                  <p className="text-[10px] font-bold text-[#14532d] text-center">
                     Official Farm Operation Licence · No. RGF-2030-001 (Valid 2027–2030)
                   </p>
                 </div>
@@ -6192,142 +6713,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Download Our App (Unique Direct PWA Installer Modal — No Copy Link) */}
-        {activeModal === 'download' && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[390px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl text-center animate-pop-in">
-              {/* Top Gradient Brand Banner */}
-              <div className="bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] px-4 py-3.5 text-white flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src="/pwa-192x192.png"
-                    alt="RGF App"
-                    className="w-8 h-8 rounded-xl border border-amber-300 object-cover bg-white shrink-0"
-                  />
-                  <div className="text-left min-w-0">
-                    <h3 className="text-sm font-extrabold leading-tight truncate">
-                      Download Our App
-                    </h3>
-                    <p className="text-[10.5px] text-emerald-100/90 truncate">
-                      Official RGF Standalone PWA Installer
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal(null)}
-                  aria-label="Close Download Our App modal"
-                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="p-5 space-y-4 bg-[#f7f9f5]">
-                {/* Glossy App Store Preview Card */}
-                <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 flex items-center gap-3.5 text-left shadow-xs">
-                  <div className="relative shrink-0">
-                    <img
-                      src="/pwa-192x192.png"
-                      alt="RGF App Icon"
-                      className="w-[72px] h-[72px] rounded-2xl object-cover border-2 border-[#16a34a] shadow-md animate-float-gentle"
-                    />
-                    <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-md bg-[#14532d] text-[#fef08a] text-[8.5px] font-black whitespace-nowrap border border-[#facc15]/60">
-                      PWA APP
-                    </span>
-                  </div>
-                  <div className="min-w-0 space-y-1">
-                    <span className="inline-block px-2 py-0.5 rounded bg-[#dcfce7] text-[#14532d] text-[9.5px] font-black">
-                      VERIFIED OFFICIAL BUILD
-                    </span>
-                    <p className="text-sm font-extrabold text-[#132a1c] leading-tight truncate">
-                      RGF · Royal Goat Farm
-                    </p>
-                    <p className="text-[11px] text-[#5c7264] leading-snug">
-                      Installs directly to your phone Home Screen—fast launch, full-screen app mode &amp; offline ready.
-                    </p>
-                  </div>
-                </div>
-
-                {/* 3 Compact App Feature Pills */}
-                <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-extrabold text-[#14532d]">
-                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
-                    1-Tap Launch
-                  </div>
-                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
-                    Full-Screen UI
-                  </div>
-                  <div className="rounded-xl bg-white border border-[#dce6de] py-2 px-1">
-                    Offline Ready
-                  </div>
-                </div>
-
-                {isInstalled ? (
-                  <div className="bg-[#dcfce7] border border-[#86efac] rounded-2xl p-3.5 text-xs font-extrabold text-[#14532d] flex items-center justify-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#16a34a] shrink-0" />
-                    <span>RGF PWA App is already installed on this device!</span>
-                  </div>
-                ) : isInstallable ? (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const outcome = await triggerPwaInstall();
-                      if (outcome === 'accepted') {
-                        setActiveModal(null);
-                        showToast('Download Our App complete — RGF PWA installed!');
-                      }
-                    }}
-                    className="relative overflow-hidden w-full min-h-[48px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 rounded-2xl inline-flex items-center justify-center gap-2 shadow-md transition-all"
-                  >
-                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
-                    <Download className="w-4 h-4 relative" />
-                    <span className="relative">Install Our App Now (PWA)</span>
-                  </button>
-                ) : isIOS ? (
-                  <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 text-left space-y-2 text-xs text-[#3f5949]">
-                    <p className="font-extrabold text-[#14532d]">
-                      Easy 2-Step Install on iPhone / iPad (Safari):
-                    </p>
-                    <div className="bg-[#f7f9f5] border border-[#e4ece6] rounded-xl p-2.5 space-y-1">
-                      <p>
-                        <strong>1.</strong> Tap the <strong>Share</strong> icon in Safari bottom/top bar.
-                      </p>
-                      <p>
-                        <strong>2.</strong> Tap <strong>Add to Home Screen</strong> → <strong>Add</strong> to install as an app.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 text-left space-y-1.5 text-[11.5px] text-[#3f5949]">
-                      <p className="font-extrabold text-[#14532d]">
-                        Install Directly as PWA App (Chrome / Android / Edge):
-                      </p>
-                      <p>
-                        <strong>1.</strong> Tap the <strong>Install App (⊕)</strong> icon in your browser address bar, or open menu (<strong>⋮</strong>).
-                      </p>
-                      <p>
-                        <strong>2.</strong> Select <strong>Install App</strong> / <strong>Add to Home Screen</strong> to install immediately.
-                      </p>
-                    </div>
-
-                    {isInIframe && (
-                      <a
-                        href={typeof window !== 'undefined' ? window.location.origin : '/'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="relative overflow-hidden w-full min-h-[48px] bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3.5 px-4 rounded-2xl inline-flex items-center justify-center gap-2 shadow-sm transition-all"
-                      >
-                        <Download className="w-4 h-4 shrink-0" />
-                        <span>Launch Top-Level Window &amp; Install PWA</span>
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Download Our App (Universal Cross-Device PWA Installer Modal) */}
+        {downloadAppModal}
 
         {/* Help Center -> 24/7 Direct Admin Live Support Chat Modal */}
         {activeModal === 'help' && (

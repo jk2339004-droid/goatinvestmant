@@ -21,6 +21,11 @@ export default defineConfig(() => {
           theme_color: '#14532d',
           background_color: '#f7f9f5',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          orientation: 'any',
+          lang: 'en',
+          categories: ['finance', 'business', 'productivity'],
+          prefer_related_applications: false,
           start_url: '/',
           scope: '/',
           icons: [

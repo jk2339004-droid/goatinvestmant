@@ -1,0 +1,212 @@
+import { GatewayProvider } from '../types/rgf';
+
+export type ServerOrderStatus =
+  | 'created'
+  | 'pending'
+  | 'paid'
+  | 'rejected'
+  | 'expired'
+  | 'cancelled';
+
+export interface ServerMerchantOrder {
+  orderId: string;
+  requestId: string;
+  userId: string;
+  amount: number;
+  gatewayId: string;
+  gatewayName: string;
+  provider: GatewayProvider;
+  accountName: string;
+  accountNumber: string;
+  status: ServerOrderStatus;
+  reference: string;
+  hasReceipt: boolean;
+  receiptImage?: string;
+  createdAt: number;
+  expiresAt: number;
+  updatedAt: number;
+  paidAt?: number;
+  credited: boolean;
+  approvalSource?: 'webhook' | 'admin';
+  providerRef?: string;
+  userWalletCreditedAt?: number;
+  remainingSeconds: number;
+}
+
+export interface MerchantAdminStatus {
+  ok: boolean;
+  envConfigured: boolean;
+  claimed: boolean;
+  authenticated: boolean;
+  webhookConfigured: boolean;
+  provider: string;
+}
+
+export async function createServerMerchantOrder(payload: {
+  orderId: string;
+  userId: string;
+  amount: number;
+  gatewayId: string;
+  gatewayName: string;
+  provider: GatewayProvider;
+  accountName: string;
+  accountNumber: string;
+  ttlSeconds: number;
+}): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
+  try {
+    const res = await fetch('/api/payments/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Merchant server unreachable.' };
+  }
+}
+
+export async function fetchServerOrder(
+  orderId: string
+): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
+  try {
+    const res = await fetch(`/api/payments/orders/${encodeURIComponent(orderId)}`);
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Could not reach merchant server.' };
+  }
+}
+
+export async function claimServerOrderPaid(
+  orderId: string,
+  payload: { reference?: string; receiptImage?: string }
+): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
+  try {
+    const res = await fetch(`/api/payments/orders/${encodeURIComponent(orderId)}/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Could not submit payment claim to server.' };
+  }
+}
+
+export async function cancelServerOrder(
+  orderId: string
+): Promise<{ ok: boolean; order?: ServerMerchantOrder }> {
+  try {
+    const res = await fetch(`/api/payments/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'POST',
+    });
+    return await res.json();
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function ackServerOrderCredit(
+  orderId: string
+): Promise<{ ok: boolean; order?: ServerMerchantOrder }> {
+  try {
+    const res = await fetch(`/api/payments/orders/${encodeURIComponent(orderId)}/ack-credit`, {
+      method: 'POST',
+    });
+    return await res.json();
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function fetchMerchantAdminStatus(
+  token?: string | null
+): Promise<MerchantAdminStatus | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/payments/admin/status', { headers });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function claimMerchantAdminPassword(
+  passcode: string
+): Promise<{ ok: boolean; token?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/payments/admin/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Server unreachable.' };
+  }
+}
+
+export async function loginMerchantAdmin(
+  passcode: string
+): Promise<{ ok: boolean; token?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/payments/admin/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Server unreachable.' };
+  }
+}
+
+export async function fetchAdminServerOrders(
+  token: string
+): Promise<{ ok: boolean; orders?: ServerMerchantOrder[]; error?: string }> {
+  try {
+    const res = await fetch('/api/payments/orders', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Server unreachable.' };
+  }
+}
+
+export async function approveAdminServerOrder(
+  token: string,
+  orderId: string
+): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/payments/admin/orders/${encodeURIComponent(orderId)}/approve`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Server unreachable.' };
+  }
+}
+
+export async function rejectAdminServerOrder(
+  token: string,
+  orderId: string
+): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/payments/admin/orders/${encodeURIComponent(orderId)}/reject`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    return await res.json();
+  } catch {
+    return { ok: false, error: 'Server unreachable.' };
+  }
+}

@@ -24,30 +24,80 @@ export function ensurePwaServiceWorker() {
   }
 }
 
+export type DevicePlatform = 'android' | 'ios' | 'desktop';
+
+function detectPlatform(): {
+  platform: DevicePlatform;
+  isIOS: boolean;
+  isAndroid: boolean;
+  isInAppBrowser: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { platform: 'desktop', isIOS: false, isAndroid: false, isInAppBrowser: false };
+  }
+  const ua = (window.navigator.userAgent || '').toLowerCase();
+  const isIPadOS =
+    window.navigator.platform === 'MacIntel' && (window.navigator.maxTouchPoints || 0) > 1;
+  const isIOS = /iphone|ipad|ipod/.test(ua) || isIPadOS;
+  const isAndroid = !isIOS && /android/.test(ua);
+  const isInAppBrowser =
+    /fbav|fban|instagram|line\/|micromessenger|tiktok|bytedance|snapchat|twitter|linkedinapp|; wv\)/.test(
+      ua
+    );
+  const platform: DevicePlatform = isIOS ? 'ios' : isAndroid ? 'android' : 'desktop';
+  return { platform, isIOS, isAndroid, isInAppBrowser };
+}
+
+function checkIsInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
     typeof window !== 'undefined' ? window.__rgfDeferredPwaPrompt || null : null
   );
   const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-  const [isInIframe, setIsInIframe] = useState(false);
+  const [deviceInfo, setDeviceInfo] = useState(() => detectPlatform());
+  const [isInIframe, setIsInIframe] = useState(() => checkIsInIframe());
+  const [isCheckingPrompt, setIsCheckingPrompt] = useState(false);
 
   useEffect(() => {
     ensurePwaServiceWorker();
 
-    const checkStandalone = () =>
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    const checkStandalone = () => {
+      try {
+        return (
+          window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: minimal-ui)').matches ||
+          (window.navigator as unknown as { standalone?: boolean }).standalone === true
+        );
+      } catch {
+        return false;
+      }
+    };
 
-    setIsInstalled(checkStandalone());
-    setIsInIframe(window.self !== window.top);
-
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIOSDevice);
+    const standaloneNow = checkStandalone();
+    const iframeNow = checkIsInIframe();
+    const infoNow = detectPlatform();
+    setIsInstalled(standaloneNow);
+    setIsInIframe(iframeNow);
+    setDeviceInfo(infoNow);
 
     if (window.__rgfDeferredPwaPrompt) {
       setDeferredPrompt(window.__rgfDeferredPwaPrompt);
+    }
+
+    let checkTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!standaloneNow && !iframeNow && !infoNow.isIOS && !window.__rgfDeferredPwaPrompt) {
+      setIsCheckingPrompt(true);
+      checkTimer = setTimeout(() => {
+        setIsCheckingPrompt(false);
+      }, 2200);
     }
 
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -55,11 +105,13 @@ export function usePWAInstall() {
       const evt = e as BeforeInstallPromptEvent;
       window.__rgfDeferredPwaPrompt = evt;
       setDeferredPrompt(evt);
+      setIsCheckingPrompt(false);
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
+      setIsCheckingPrompt(false);
       window.__rgfDeferredPwaPrompt = null;
     };
 
@@ -73,6 +125,7 @@ export function usePWAInstall() {
     mediaQuery.addEventListener?.('change', handleDisplayChange);
 
     return () => {
+      if (checkTimer) clearTimeout(checkTimer);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       mediaQuery.removeEventListener?.('change', handleDisplayChange);
@@ -80,23 +133,32 @@ export function usePWAInstall() {
   }, []);
 
   const install = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
-    const activePrompt = deferredPrompt || (typeof window !== 'undefined' ? window.__rgfDeferredPwaPrompt : null);
+    const activePrompt =
+      deferredPrompt || (typeof window !== 'undefined' ? window.__rgfDeferredPwaPrompt : null);
     if (!activePrompt) return 'unavailable';
-    await activePrompt.prompt();
-    const { outcome } = await activePrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      window.__rgfDeferredPwaPrompt = null;
-      return 'accepted';
+    try {
+      await activePrompt.prompt();
+      const { outcome } = await activePrompt.userChoice;
+      if (outcome === 'accepted') {
+        setIsInstalled(true);
+        setDeferredPrompt(null);
+        window.__rgfDeferredPwaPrompt = null;
+        return 'accepted';
+      }
+      return 'dismissed';
+    } catch {
+      return 'unavailable';
     }
-    return 'dismissed';
   };
 
   return {
     isInstallable: !!deferredPrompt,
     isInstalled,
-    isIOS,
+    isCheckingPrompt,
+    isIOS: deviceInfo.isIOS,
+    isAndroid: deviceInfo.isAndroid,
+    isInAppBrowser: deviceInfo.isInAppBrowser,
+    platform: deviceInfo.platform,
     isInIframe,
     install,
   };

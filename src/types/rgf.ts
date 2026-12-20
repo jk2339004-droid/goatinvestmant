@@ -1,3 +1,19 @@
+import rankInternModImg from '../assets/images/rank_intern_mod_1797706353496.jpg';
+import rankJuniorLeadImg from '../assets/images/rank_junior_lead_1797706353416.jpg';
+import rankMidPartnerImg from '../assets/images/rank_mid_partner_clean_1797706378622.jpg';
+import rankSeniorPartnerImg from '../assets/images/rank_senior_partner_1797706354015.jpg';
+import rankRegionalPartnerImg from '../assets/images/rank_regional_partner_1797706355644.jpg';
+import rankFoundingPartnerImg from '../assets/images/rank_founding_partner_1797706356516.jpg';
+
+export const RANK_ROLE_AVATARS: Record<string, string> = {
+  'mod-intern': rankInternModImg,
+  'mod-junior': rankJuniorLeadImg,
+  'mod-mid': rankMidPartnerImg,
+  'mod-senior': rankSeniorPartnerImg,
+  'mod-regional': rankRegionalPartnerImg,
+  'mod-founding': rankFoundingPartnerImg,
+};
+
 export const LOGOS = {
   cleanSeal: '/assets/aistudio/WhatsApp_Image_2026-12-15_at_6.41.48_PM_5f8fee63.jpeg',
   cleanSealAlt: '/assets/aistudio/WhatsApp_Image_2026-12-15_at_6.41.49_PM__1__5f8fee63.jpeg',
@@ -39,6 +55,15 @@ export const LOGO_OPTIONS: { label: string; src: string }[] = [
   { label: 'Heritage White Crest', src: LOGOS.heritageWhiteCrest },
   { label: 'Dark Green Gold Seal', src: LOGOS.darkGreenGold },
 ];
+
+export const LEGACY_DEFAULT_RANK_LOGOS: Set<string> = new Set([
+  LOGOS.goldLaurelBadge,
+  LOGOS.emeraldCrown,
+  LOGOS.royalBlueCrest,
+  LOGOS.royalCrownCrest,
+  LOGOS.rubyRoyalCrest,
+  LOGOS.darkGreenGold,
+]);
 
 export type ScreenView =
   | 'home'
@@ -101,6 +126,12 @@ export interface SiteConfig {
   moderatorMinInviteBalance?: number;
   planCloseAutoReturnEnabled?: boolean;
   planCloseReturnPercent?: number;
+  dailySpinEnabled?: boolean;
+  dailySpinVipOnly?: boolean;
+  dailySpinCooldownHours?: number;
+  dailySpinMinWin?: number;
+  dailySpinMaxWin?: number;
+  dailySpinDisplayPrizes?: number[];
 }
 
 export interface InvestmentTier {
@@ -433,6 +464,12 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   moderatorMinInviteBalance: 150,
   planCloseAutoReturnEnabled: true,
   planCloseReturnPercent: 100,
+  dailySpinEnabled: true,
+  dailySpinVipOnly: true,
+  dailySpinCooldownHours: 24,
+  dailySpinMinWin: 2.0,
+  dailySpinMaxWin: 5.0,
+  dailySpinDisplayPrizes: [200, 300, 500, 800, 1000, 1200],
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [
@@ -722,7 +759,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'RM 6 / person (1–100)',
     maxSalaryLabel: 'Up to RM 600 / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.goldLaurelBadge,
+    logoSrc: RANK_ROLE_AVATARS['mod-intern'],
     enabled: true,
   },
   {
@@ -735,7 +772,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'RM 7 / person (101–300)',
     maxSalaryLabel: 'Up to RM 1,400 / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.emeraldCrown,
+    logoSrc: RANK_ROLE_AVATARS['mod-junior'],
     enabled: true,
   },
   {
@@ -748,7 +785,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'RM 8 / person (301–800)',
     maxSalaryLabel: 'Up to RM 4,000 / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.royalBlueCrest,
+    logoSrc: RANK_ROLE_AVATARS['mod-mid'],
     enabled: true,
   },
   {
@@ -761,7 +798,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'RM 10 / person (801–2,000)',
     maxSalaryLabel: 'Up to RM 12,000 / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.royalCrownCrest,
+    logoSrc: RANK_ROLE_AVATARS['mod-senior'],
     enabled: true,
   },
   {
@@ -774,7 +811,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'RM 15 / person (2,001–5,000)',
     maxSalaryLabel: 'Up to RM 45,000 / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.rubyRoyalCrest,
+    logoSrc: RANK_ROLE_AVATARS['mod-regional'],
     enabled: true,
   },
   {
@@ -787,7 +824,7 @@ export const DEFAULT_MANAGEMENT_RANKS: ManagementRankRule[] = [
     rateLabel: 'Executive RGF Branch Salary & Benefits',
     maxSalaryLabel: 'RM 100,000+ / month',
     minValidReferrals: 15,
-    logoSrc: LOGOS.darkGreenGold,
+    logoSrc: RANK_ROLE_AVATARS['mod-founding'],
     enabled: true,
   },
 ];

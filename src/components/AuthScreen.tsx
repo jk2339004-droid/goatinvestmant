@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -34,6 +35,8 @@ interface AuthScreenProps {
     referralCode: string;
     avatarLogo: string;
   }) => string | null;
+  onOpenDownloadApp?: () => void;
+  isPwaInstalled?: boolean;
 }
 
 const CREST_CHOICES = [
@@ -56,7 +59,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   managedUsers,
   onLogin,
   onQuickUserLogin,
-  onRegister
+  onRegister,
+  onOpenDownloadApp,
+  isPwaInstalled = false
 }) => {
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const existingIdSet = useMemo(() => new Set(managedUsers.map((u) => u.id)), [managedUsers]);
@@ -603,12 +608,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
 
             {/* Trust Footer inside Auth Card */}
-            <div className="pt-2 border-t border-[#e4ece6] flex items-center justify-between text-[11px] text-[#5c7264]">
-              <span className="inline-flex items-center gap-1 font-semibold">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#16a34a]" />
-                <span>DuitNow &amp; TNG Verified</span>
-              </span>
-              <span className="font-semibold">24/7 Farm Support</span>
+            <div className="pt-2 border-t border-[#e4ece6] space-y-2.5">
+              {onOpenDownloadApp && !isPwaInstalled && (
+                <button
+                  type="button"
+                  onClick={onOpenDownloadApp}
+                  className="w-full min-h-[40px] rounded-xl bg-[#eef7f0] hover:bg-[#dcfce7] border border-[#b7dcc1] text-[#14532d] text-xs font-extrabold px-3 py-2 flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Install RGF App (Android · iPhone · PC)</span>
+                </button>
+              )}
+              <div className="flex items-center justify-between text-[11px] text-[#5c7264]">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#16a34a]" />
+                  <span>DuitNow &amp; TNG Verified</span>
+                </span>
+                <span className="font-semibold">24/7 Farm Support</span>
+              </div>
             </div>
           </div>
         </div>
