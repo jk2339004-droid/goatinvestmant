@@ -38,6 +38,7 @@ export const LOGOS = {
   chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_12.12.30_PM_546dde1f.jpeg',
   withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
   rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
+  referralCommissionTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-20_at_7.27.53_PM_c1fab877.jpeg',
   digitalFarmPanorama: '/assets/aistudio/Gemini_Generated_Image_2dbd4db03673c038_817bc6a6.jpeg',
 } as const;
 
@@ -135,6 +136,13 @@ export interface SiteConfig {
   dailySpinMaxWin?: number;
   dailySpinRealPrizes?: number[];
   dailySpinDisplayPrizes?: number[];
+  communityBannerEnabled?: boolean;
+  communityBannerTitle?: string;
+  communityBannerSubtitle?: string;
+  whatsappGroupEnabled?: boolean;
+  whatsappGroupUrl?: string;
+  telegramGroupEnabled?: boolean;
+  telegramGroupUrl?: string;
 }
 
 export interface InvestmentTier {
@@ -478,6 +486,13 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   dailySpinMaxWin: 5.0,
   dailySpinRealPrizes: [1, 2, 3, 4, 5],
   dailySpinDisplayPrizes: [200, 500, 800, 1000, 1200],
+  communityBannerEnabled: true,
+  communityBannerTitle: 'Join Official RGF Community',
+  communityBannerSubtitle: 'Daily updates, tips & live payout proofs',
+  whatsappGroupEnabled: true,
+  whatsappGroupUrl: 'https://chat.whatsapp.com/',
+  telegramGroupEnabled: true,
+  telegramGroupUrl: 'https://t.me/',
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [

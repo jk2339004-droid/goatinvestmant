@@ -38,7 +38,8 @@ import {
   Monitor,
   ExternalLink,
   Share,
-  Globe
+  Globe,
+  Palette
 } from 'lucide-react';
 import {
   QuickActionIcon,
@@ -56,9 +57,19 @@ import {
 import { RealGoatHerdShowcase } from './components/RealGoatHerdShowcase';
 import { HeroFarmSlider } from './components/HeroFarmSlider';
 import { AdminPanel } from './components/AdminPanel';
+import { AdminUserFullPatch } from './components/AdminUserEditModal';
 import { PaymentProcessPage } from './components/PaymentProcessPage';
 import { AuthScreen } from './components/AuthScreen';
 import { DailyLuckJobModal } from './components/DailyLuckJobModal';
+import { TeamReferralModal } from './components/TeamReferralModal';
+import {
+  ThemeModeId,
+  RGF_THEME_MODES,
+  isValidThemeMode,
+  TopCommunityNotifBar,
+  ThemeModePickerModal
+} from './components/ThemeAndCommunityBars';
+import { LiveTaskTicker } from './components/LiveTaskTicker';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   ackServerOrderCredit,
@@ -350,6 +361,56 @@ export default function App() {
 
   const [screen, setScreen] = useState<ScreenView>('home');
   const [previousScreen, setPreviousScreen] = useState<ScreenView>('home');
+
+  // Background Color Mode (persisted) & Top Notification Bars (session-only so × returns on reload)
+  const [themeMode, setThemeMode] = useState<ThemeModeId>(() => {
+    try {
+      const saved = window.localStorage.getItem('rgf_theme_mode');
+      return isValidThemeMode(saved) ? saved : 'sage';
+    } catch {
+      return 'sage';
+    }
+  });
+  const lastCustomThemeRef = React.useRef<ThemeModeId>(
+    (() => {
+      try {
+        const saved = window.localStorage.getItem('rgf_last_custom_theme');
+        return isValidThemeMode(saved) && saved !== 'sage' ? saved : 'emerald';
+      } catch {
+        return 'emerald';
+      }
+    })()
+  );
+  const [showCommunityNotif, setShowCommunityNotif] = useState<boolean>(true);
+  const [showThemePicker, setShowThemePicker] = useState<boolean>(false);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-rgf-theme', themeMode);
+    try {
+      window.localStorage.setItem('rgf_theme_mode', themeMode);
+      if (themeMode !== 'sage') {
+        lastCustomThemeRef.current = themeMode;
+        window.localStorage.setItem('rgf_last_custom_theme', themeMode);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [themeMode]);
+
+  const handleSelectThemeMode = (id: ThemeModeId) => {
+    setThemeMode(id);
+    if (id !== 'sage') {
+      lastCustomThemeRef.current = id;
+    }
+  };
+
+  const handleToggleCustomThemeMode = () => {
+    if (themeMode === 'sage') {
+      setThemeMode(lastCustomThemeRef.current || 'emerald');
+    } else {
+      setThemeMode('sage');
+    }
+  };
 
   // Admin CMS & System State
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(initialState.siteConfig);
@@ -2178,6 +2239,63 @@ export default function App() {
     showToast(`Created user ${cleanName} (${newId}).`);
   };
 
+  const handleAdminUpdateUserFull = (userId: string, patch: AdminUserFullPatch) => {
+    setManagedUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        return {
+          ...u,
+          fullName: patch.fullName,
+          email: patch.email,
+          phone: patch.phone,
+          walletBalance: patch.walletBalance,
+          totalEarnings: patch.totalEarnings,
+          activePlanId: patch.activePlanId,
+          status: patch.status,
+          banReason: patch.status === 'banned' ? patch.banReason : undefined,
+          loginPassword: patch.loginPassword ?? u.loginPassword,
+          fundPassword: patch.fundPassword ?? u.fundPassword,
+          referralCode: patch.referralCode ?? u.referralCode,
+          validReferralsCount: patch.validReferralsCount,
+          teamSizeCount: patch.teamSizeCount,
+          managementRole: patch.managementRole,
+          spinCredits: patch.spinCredits,
+          totalSpinsUsed: patch.totalSpinsUsed
+        };
+      })
+    );
+
+    if (userId === userProfile.memberId) {
+      setUserProfile((prev) => ({
+        ...prev,
+        fullName: patch.fullName,
+        email: patch.email,
+        phone: patch.phone,
+        loginPassword: patch.loginPassword ?? prev.loginPassword,
+        fundPassword: patch.fundPassword ?? prev.fundPassword
+      }));
+      setProfileNameInput(patch.fullName);
+      setProfileEmailInput(patch.email);
+      setProfilePhoneInput(patch.phone);
+      setWalletBalance(patch.walletBalance);
+      setTotalEarnings(patch.totalEarnings);
+      setActivePlanId(patch.activePlanId);
+      setSpinCredits(patch.spinCredits);
+      setTotalSpinsUsed(patch.totalSpinsUsed);
+      if (patch.activePlanId) {
+        const planObj = tiers.find((t) => t.id === patch.activePlanId);
+        setHasDeposited(true);
+        if (planObj && planObj.minAmount > 0) {
+          setLivestockValue(planObj.minAmount);
+        }
+      } else {
+        setHasDeposited(patch.walletBalance > 0);
+      }
+    }
+
+    showToast(`Saved all changes for ${patch.fullName} (${userId})!`);
+  };
+
   const handleAdminSwitchActiveUser = (userId: string) => {
     const target = managedUsers.find((u) => u.id === userId);
     if (!target) return;
@@ -3093,6 +3211,7 @@ export default function App() {
           onAdminDeleteUser={handleAdminDeleteUser}
           onAdminCreateUser={handleAdminCreateUser}
           onAdminSwitchActiveUser={handleAdminSwitchActiveUser}
+          onAdminUpdateUserFull={handleAdminUpdateUserFull}
           cashCodes={cashCodes}
           onAdminCreateCashCode={handleAdminCreateCashCode}
           onAdminToggleCashCode={handleAdminToggleCashCode}
@@ -3470,10 +3589,13 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#eef3ec] text-[#132a1c] flex justify-center">
+    <div
+      data-rgf-theme={themeMode}
+      className="rgf-outer min-h-screen w-full overflow-x-hidden flex justify-center"
+    >
       {adminAuthModal}
       {/* Clean Responsive Web App Shell (No fake phone frame or 9:41 bar) */}
-      <div className="w-full max-w-[480px] md:max-w-[540px] min-h-screen bg-[#f7f9f5] sm:border-x sm:border-[#dce6de] sm:shadow-sm flex flex-col relative overflow-x-hidden">
+      <div className="rgf-shell w-full max-w-[480px] md:max-w-[540px] min-h-screen sm:border-x sm:shadow-sm flex flex-col relative overflow-x-hidden">
 
         {/* Toast Feedback */}
         {toast && (
@@ -3500,9 +3622,9 @@ export default function App() {
           {screen === 'home' && (
             <div className="space-y-3 pb-4">
               {/* Top Brand Header with RGF Royal Goat Farm Logo */}
-              <header className="px-4 py-2.5 flex items-center justify-between bg-white/95 backdrop-blur-xs border-b border-[#e4ece6] sticky top-0 z-20">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-12 h-12 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
+              <header className="rgf-header px-3.5 py-2.5 flex items-center justify-between gap-2 backdrop-blur-xs border-b sticky top-0 z-20">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-11 h-11 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
                     <img
                       src={LOGOS.darkGreenGold}
                       alt="RGF Royal Goat Farm Logo"
@@ -3510,16 +3632,35 @@ export default function App() {
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div>
-                    <h1 className="text-[15px] font-extrabold tracking-tight text-[#14532d] leading-none">
+                  <div className="min-w-0">
+                    <h1 className="text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#14532d] leading-tight truncate">
                       {siteConfig.brandName}
                     </h1>
-                    <p className="text-[10.5px] text-[#4b6355] font-semibold mt-0.5">
+                    <p className="text-[10px] text-[#4b6355] font-semibold mt-0.5 truncate">
                       {siteConfig.tagline}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => setShowThemePicker(true)}
+                    aria-label="Color Mode & Background"
+                    title="Color Mode & Background"
+                    className="w-9 h-9 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#14532d] hover:bg-[#edf3ee] transition relative"
+                  >
+                    <Palette className="w-4 h-4" />
+                    {themeMode !== 'sage' && (
+                      <span
+                        className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white"
+                        style={{
+                          backgroundColor: (
+                            RGF_THEME_MODES.find((t) => t.id === themeMode) ||
+                            RGF_THEME_MODES[0]
+                          ).swatchAccent
+                        }}
+                      />
+                    )}
+                  </button>
                   <button
                     onClick={() => navigateTo('profile')}
                     aria-label="Open Profile"
@@ -3538,18 +3679,23 @@ export default function App() {
                 </div>
               </header>
 
-              {/* Live Ticker Bar */}
-              <div className="mx-3.5 bg-[#edf4ee] border border-[#d6e5d9] rounded-xl px-3 py-2 flex items-start gap-2">
-                <span className="mt-1 w-2 h-2 rounded-full bg-red-500 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#132a1c] leading-tight">
-                    {siteConfig.tickerTitle}
-                  </p>
-                  <p className="text-[10.5px] text-[#4b6355] truncate mt-0.5">
-                    {siteConfig.tickerSubtitle}
-                  </p>
-                </div>
-              </div>
+              {/* Top Notification: Official WhatsApp & Telegram Community Groups (Admin-managed, × returns on reload) */}
+              {showCommunityNotif && (
+                <TopCommunityNotifBar
+                  siteConfig={siteConfig}
+                  isDarkTheme={themeMode === 'midnight'}
+                  onDismiss={() => setShowCommunityNotif(false)}
+                />
+              )}
+
+              {/* Live Completed Big Tasks Ticker Bar (Auto-rotating + Real Work Records + Expandable Feed) */}
+              <LiveTaskTicker
+                siteConfig={siteConfig}
+                workRecords={workRecords}
+                managedUsers={managedUsers}
+                isDarkTheme={themeMode === 'midnight'}
+                onOpenTasks={() => navigateTo('ranch')}
+              />
 
               {/* Interactive Multi-Slide Hero Goat Farm Slider (Photo Slides + Live Animated Goat Grazing Video & Voice -> Opens Income Plans) */}
               <HeroFarmSlider
@@ -6493,6 +6639,15 @@ export default function App() {
 
         {/* ==================== MODALS ==================== */}
 
+        {/* Color Mode & Background Filter Picker Modal */}
+        <ThemeModePickerModal
+          isOpen={showThemePicker}
+          themeMode={themeMode}
+          onSelectTheme={handleSelectThemeMode}
+          onToggleCustomMode={handleToggleCustomThemeMode}
+          onClose={() => setShowThemePicker(false)}
+        />
+
         {/* Daily Try Luck + Job (My Position / Job Position / Story & Job) Modal */}
         <DailyLuckJobModal
           isOpen={activeModal === 'checkin'}
@@ -6774,52 +6929,17 @@ export default function App() {
           </div>
         )}
 
-        {/* Team & Referral Modal */}
-        {activeModal === 'referral' && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[360px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <h3 className="text-sm font-extrabold text-[#132a1c]">Team &amp; Referral Rewards</h3>
-                <button
-                  onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3">
-                    <span className="text-[10px] text-[#5c7264] block">Team Members</span>
-                    <strong className="text-base font-extrabold text-[#132a1c]">18 Active</strong>
-                  </div>
-                  <div className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3">
-                    <span className="text-[10px] text-[#5c7264] block">Team Bonus</span>
-                    <strong className="text-base font-extrabold text-[#15803d]">RM 995.83</strong>
-                  </div>
-                </div>
-                <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-xl p-3 flex items-center justify-between">
-                  <span className="font-mono font-bold text-[#14532d]">{siteConfig.referralCode}</span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(siteConfig.referralCode).catch(() => {});
-                      showToast(`Referral code ${siteConfig.referralCode} copied!`);
-                    }}
-                    className="bg-[#14532d] text-white px-3 py-1.5 rounded-lg font-bold text-[10.5px] inline-flex items-center gap-1"
-                  >
-                    <Copy className="w-3 h-3" /> Copy
-                  </button>
-                </div>
-              </div>
-              <button
-                onClick={() => setActiveModal(null)}
-                className="w-full bg-[#16a34a] text-white font-bold text-xs py-3 rounded-xl"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Team & Referral Hub Modal (R1-R9 Commission Table + Personal QR + Link + 3-Level Breakdown) */}
+        <TeamReferralModal
+          isOpen={activeModal === 'referral'}
+          onClose={() => setActiveModal(null)}
+          siteConfig={siteConfig}
+          userProfile={userProfile}
+          managedUsers={managedUsers}
+          tiers={tiers}
+          transactions={transactions}
+          showToast={showToast}
+        />
 
         {/* Download Our App (Universal Cross-Device PWA Installer Modal) */}
         {downloadAppModal}

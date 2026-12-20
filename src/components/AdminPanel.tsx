@@ -33,10 +33,13 @@ import {
   Banknote,
   Sparkles,
   Ticket,
-  BarChart3
+  BarChart3,
+  LogIn
 } from 'lucide-react';
 import { MerchantServerCard } from './MerchantServerCard';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
+import { AdminUserEditModal, AdminUserFullPatch } from './AdminUserEditModal';
+import { TopCommunityNotifBar, sanitizeHttpUrl } from './ThemeAndCommunityBars';
 import { ServerMerchantOrder } from '../utils/merchantApi';
 import {
   SiteConfig,
@@ -112,6 +115,7 @@ interface AdminPanelProps {
     initialBalance: number
   ) => void;
   onAdminSwitchActiveUser: (userId: string) => void;
+  onAdminUpdateUserFull: (userId: string, patch: AdminUserFullPatch) => void;
   cashCodes: CashCodeItem[];
   onAdminCreateCashCode: (input: {
     code: string;
@@ -190,6 +194,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAdminDeleteUser,
   onAdminCreateUser,
   onAdminSwitchActiveUser,
+  onAdminUpdateUserFull,
   cashCodes,
   onAdminCreateCashCode,
   onAdminToggleCashCode,
@@ -224,6 +229,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [banningUserId, setBanningUserId] = useState<string | null>(null);
   const [banReasonInput, setBanReasonInput] = useState<string>('');
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
 
   const [showAdminPass, setShowAdminPass] = useState<boolean>(true);
   const [adminChatInput, setAdminChatInput] = useState<string>('');
@@ -2341,32 +2347,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono text-xs font-extrabold text-[#14532d]">
-                              {u.id}
-                            </span>
-                            {isActiveSession && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#14532d] text-white text-[9.5px] font-extrabold">
-                                LIVE PREVIEW
+                        <div className="flex items-start gap-2 min-w-0">
+                          <img
+                            src={u.avatarLogo || LOGOS.darkGreenGold}
+                            alt={u.fullName}
+                            className="w-9 h-9 rounded-full object-cover border border-[#86efac] shrink-0 mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-xs font-extrabold text-[#14532d]">
+                                {u.id}
                               </span>
-                            )}
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase ${
-                                isBanned
-                                  ? 'bg-[#dc2626] text-white'
-                                  : 'bg-[#dcfce7] text-[#15803d]'
-                              }`}
-                            >
-                              {isBanned ? 'BANNED' : 'ACTIVE'}
-                            </span>
+                              {isActiveSession && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#14532d] text-white text-[9.5px] font-extrabold">
+                                  LIVE
+                                </span>
+                              )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase ${
+                                  isBanned
+                                    ? 'bg-[#dc2626] text-white'
+                                    : 'bg-[#dcfce7] text-[#15803d]'
+                                }`}
+                              >
+                                {isBanned ? 'BANNED' : 'ACTIVE'}
+                              </span>
+                            </div>
+                            <p className="text-xs font-extrabold text-[#132a1c] truncate mt-0.5">
+                              {u.fullName}
+                            </p>
+                            <p className="text-[10.5px] text-[#5c7264] truncate">
+                              {u.phone || '+60'} · {u.email || 'No email'}
+                            </p>
                           </div>
-                          <p className="text-xs font-extrabold text-[#132a1c] truncate mt-1">
-                            {u.fullName}
-                          </p>
-                          <p className="text-[10.5px] text-[#5c7264] truncate">
-                            {u.phone || '+60'} · {u.email || 'No email'}
-                          </p>
                         </div>
 
                         <div className="text-right shrink-0 tabular-nums">
@@ -2379,13 +2392,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-[10.5px] text-[#3f5949] bg-white/80 rounded-xl px-2.5 py-1.5 border border-[#e4ece6] tabular-nums">
-                        <span className="truncate">
-                          Plan: <strong>{uPlan ? uPlan.name : 'None'}</strong>
-                        </span>
-                        <span className="shrink-0">
-                          Earned: <strong>RM {u.totalEarnings.toFixed(2)}</strong>
-                        </span>
+                      <div className="grid grid-cols-3 gap-1 text-[10px] text-[#3f5949] bg-white/85 rounded-xl px-2.5 py-1.5 border border-[#e4ece6] tabular-nums">
+                        <div className="min-w-0">
+                          <span className="text-[#5c7264] block text-[9px]">Plan</span>
+                          <strong className="truncate block text-[#14532d]">
+                            {uPlan ? uPlan.levelCode || uPlan.name : 'None'}
+                          </strong>
+                        </div>
+                        <div className="text-center">
+                          <span className="text-[#5c7264] block text-[9px]">Earned</span>
+                          <strong className="text-[#15803d]">RM {u.totalEarnings.toFixed(0)}</strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[#5c7264] block text-[9px]">Spins / Ref</span>
+                          <strong>{u.spinCredits ?? 0} · {u.validReferralsCount ?? 0}</strong>
+                        </div>
                       </div>
 
                       {isBanned && u.banReason && (
@@ -2429,18 +2450,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => setSelectedUserId(u.id)}
-                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 ${
-                            isSelected
-                              ? 'bg-[#14532d] text-white'
-                              : 'bg-white border border-[#cde0d1] text-[#14532d]'
-                          }`}
+                          onClick={() => {
+                            setSelectedUserId(u.id);
+                            setEditingUserId(u.id);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#14532d] hover:bg-[#0f3f22] text-white text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition"
                         >
-                          <Wallet className="w-3 h-3" />
-                          <span>Balance</span>
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit (A–Z)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAdminSwitchActiveUser(u.id);
+                            onClose();
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <LogIn className="w-3 h-3" />
+                          <span>Login User</span>
                         </button>
 
                         <button
@@ -2450,28 +2482,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             setActiveTab('support');
                             onMarkSupportReadByAdmin(u.id);
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-[#cde0d1] text-[#14532d] text-[10.5px] font-bold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-[#cde0d1] text-[#14532d] hover:bg-[#edf6ef] text-[10.5px] font-bold inline-flex items-center justify-center gap-1 transition"
                         >
                           <MessageCircle className="w-3 h-3" />
                           <span>Chat{unreadFromUser > 0 ? ` (${unreadFromUser})` : ''}</span>
                         </button>
 
-                        {!isActiveSession && (
-                          <button
-                            type="button"
-                            onClick={() => onAdminSwitchActiveUser(u.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#e0f2fe] text-[#0369a1] text-[10.5px] font-bold inline-flex items-center gap-1"
-                          >
-                            <UserCheck className="w-3 h-3" />
-                            <span>Preview</span>
-                          </button>
-                        )}
-
                         {isBanned ? (
                           <button
                             type="button"
                             onClick={() => onAdminToggleBanUser(u.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#dcfce7] text-[#15803d] text-[10.5px] font-bold inline-flex items-center gap-1"
+                            className="px-2.5 py-1.5 rounded-lg bg-[#dcfce7] text-[#15803d] text-[10.5px] font-bold inline-flex items-center justify-center gap-1"
                           >
                             <CheckCircle2 className="w-3 h-3" />
                             <span>Unban</span>
@@ -2483,42 +2504,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               setBanningUserId(u.id);
                               setBanReasonInput('');
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-[#fee2e2] text-[#b91c1c] text-[10.5px] font-bold inline-flex items-center gap-1"
+                            className="px-2.5 py-1.5 rounded-lg bg-[#fee2e2] text-[#b91c1c] text-[10.5px] font-bold inline-flex items-center justify-center gap-1"
                           >
                             <Ban className="w-3 h-3" />
                             <span>Ban</span>
-                          </button>
-                        )}
-
-                        {confirmDeleteUserId === u.id ? (
-                          <div className="flex items-center gap-1 ml-auto">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onAdminDeleteUser(u.id);
-                                setConfirmDeleteUserId(null);
-                              }}
-                              className="px-2 py-1 rounded-lg bg-[#dc2626] text-white text-[10.5px] font-extrabold"
-                            >
-                              Delete?
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteUserId(null)}
-                              className="px-2 py-1 rounded-lg bg-white border border-[#cde0d1] text-[10.5px] font-bold"
-                            >
-                              No
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteUserId(u.id)}
-                            aria-label={`Delete user ${u.id}`}
-                            className="px-2 py-1 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-[10.5px] font-bold inline-flex items-center gap-1 ml-auto"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
                           </button>
                         )}
                       </div>
@@ -4328,10 +4317,175 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] leading-relaxed"
               />
             </div>
+
+            {/* Official WhatsApp & Telegram Community Group Notification Banner */}
+            <div className="pt-4 border-t border-[#e4ece6] space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#132a1c] flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4 text-[#16a34a]" />
+                    Community Group Banner (WhatsApp &amp; Telegram)
+                  </h3>
+                  <p className="text-[11px] text-[#4b6355] mt-0.5">
+                    Shows as a dismissible notification banner at the top of the home screen. Users can close it with × and it returns on reload.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateConfig(
+                      'communityBannerEnabled',
+                      !(siteConfig.communityBannerEnabled ?? true)
+                    )
+                  }
+                  className={`px-3.5 py-1.5 rounded-xl font-extrabold text-[11px] border transition ${
+                    (siteConfig.communityBannerEnabled ?? true)
+                      ? 'bg-[#15803d] text-white border-[#15803d]'
+                      : 'bg-[#f1f5f0] text-[#4b6355] border-[#cde0d1]'
+                  }`}
+                >
+                  {(siteConfig.communityBannerEnabled ?? true) ? 'Banner: ON' : 'Banner: OFF'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1">Banner Title</label>
+                  <input
+                    type="text"
+                    value={siteConfig.communityBannerTitle ?? 'Join Official RGF Community'}
+                    onChange={(e) => updateConfig('communityBannerTitle', e.target.value)}
+                    placeholder="Join Official RGF Community"
+                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5]"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1">Banner Subtitle</label>
+                  <input
+                    type="text"
+                    value={
+                      siteConfig.communityBannerSubtitle ??
+                      'Daily updates, tips & live payout proofs'
+                    }
+                    onChange={(e) => updateConfig('communityBannerSubtitle', e.target.value)}
+                    placeholder="Daily updates, tips & live payout proofs"
+                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* WhatsApp Group Control */}
+                <div className="rounded-xl border border-[#c8e4d2] bg-[#f4fbf6] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-[#14532d] flex items-center gap-1.5">
+                      <MessageCircle className="w-3.5 h-3.5 text-[#16a34a]" />
+                      WhatsApp Group
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateConfig(
+                          'whatsappGroupEnabled',
+                          !(siteConfig.whatsappGroupEnabled ?? true)
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition ${
+                        (siteConfig.whatsappGroupEnabled ?? true)
+                          ? 'bg-[#16a34a] text-white border-[#16a34a]'
+                          : 'bg-white text-[#4b6355] border-[#cde0d1]'
+                      }`}
+                    >
+                      {(siteConfig.whatsappGroupEnabled ?? true) ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    value={siteConfig.whatsappGroupUrl ?? ''}
+                    onChange={(e) => updateConfig('whatsappGroupUrl', e.target.value)}
+                    placeholder="https://chat.whatsapp.com/YourInviteCode"
+                    className="w-full px-3 py-2 rounded-xl border border-[#c8e4d2] bg-white text-[11.5px]"
+                  />
+                  {siteConfig.whatsappGroupUrl &&
+                    !sanitizeHttpUrl(siteConfig.whatsappGroupUrl) && (
+                      <p className="text-[10.5px] font-bold text-red-600">
+                        Please enter a valid URL starting with https:// or http://
+                      </p>
+                    )}
+                </div>
+
+                {/* Telegram Group Control */}
+                <div className="rounded-xl border border-[#c5dceb] bg-[#f2f8fc] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-[#0c4a6e] flex items-center gap-1.5">
+                      <Send className="w-3.5 h-3.5 text-[#0284c7]" />
+                      Telegram Group
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateConfig(
+                          'telegramGroupEnabled',
+                          !(siteConfig.telegramGroupEnabled ?? true)
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border transition ${
+                        (siteConfig.telegramGroupEnabled ?? true)
+                          ? 'bg-[#0284c7] text-white border-[#0284c7]'
+                          : 'bg-white text-[#4b6355] border-[#cde0d1]'
+                      }`}
+                    >
+                      {(siteConfig.telegramGroupEnabled ?? true) ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    value={siteConfig.telegramGroupUrl ?? ''}
+                    onChange={(e) => updateConfig('telegramGroupUrl', e.target.value)}
+                    placeholder="https://t.me/YourChannelOrGroup"
+                    className="w-full px-3 py-2 rounded-xl border border-[#c5dceb] bg-white text-[11.5px]"
+                  />
+                  {siteConfig.telegramGroupUrl &&
+                    !sanitizeHttpUrl(siteConfig.telegramGroupUrl) && (
+                      <p className="text-[10.5px] font-bold text-red-600">
+                        Please enter a valid URL starting with https:// or http://
+                      </p>
+                    )}
+                </div>
+              </div>
+
+              {/* Live Preview */}
+              <div className="rounded-2xl border border-dashed border-[#b7d3be] bg-[#f7f9f5] p-3 space-y-2">
+                <p className="text-[10.5px] font-extrabold text-[#3f5949] uppercase tracking-wider">
+                  Live Banner Preview
+                </p>
+                <TopCommunityNotifBar siteConfig={siteConfig} isPreview />
+              </div>
+            </div>
           </div>
         )}
       </main>
       </div>
+
+      {/* All-in-One User Editor Modal (Profile, Balance, Plan, Spin, Referral, Passwords, Ban, Delete, Login) */}
+      <AdminUserEditModal
+        user={editingUserId ? managedUsers.find((m) => m.id === editingUserId) || null : null}
+        tiers={tiers}
+        managementRanks={managementRanks}
+        isActiveSession={editingUserId === activeSessionUserId}
+        onClose={() => setEditingUserId(null)}
+        onSave={onAdminUpdateUserFull}
+        onLoginAsUser={(uid) => {
+          onAdminSwitchActiveUser(uid);
+          onClose();
+        }}
+        onOpenChat={(uid) => {
+          setSelectedChatUserId(uid);
+          setActiveTab('support');
+          onMarkSupportReadByAdmin(uid);
+        }}
+        onDeleteUser={onAdminDeleteUser}
+      />
     </div>
   );
 };

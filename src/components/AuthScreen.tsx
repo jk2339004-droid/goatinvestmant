@@ -63,7 +63,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onOpenDownloadApp,
   isPwaInstalled = false
 }) => {
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const urlRefCode = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return (new URLSearchParams(window.location.search).get('ref') || '').trim().slice(0, 40);
+    } catch {
+      return '';
+    }
+  }, []);
+  const [authTab, setAuthTab] = useState<'login' | 'register'>(urlRefCode ? 'register' : 'login');
   const existingIdSet = useMemo(() => new Set(managedUsers.map((u) => u.id)), [managedUsers]);
 
   // Login State
@@ -80,7 +88,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [regEmail, setRegEmail] = useState<string>('');
   const [regPassword, setRegPassword] = useState<string>('');
   const [regConfirmPassword, setRegConfirmPassword] = useState<string>('');
-  const [regReferral, setRegReferral] = useState<string>(siteConfig.referralCode || '');
+  const [regReferral, setRegReferral] = useState<string>(urlRefCode || siteConfig.referralCode || '');
   const [selectedCrest, setSelectedCrest] = useState<string>(CREST_CHOICES[0].src);
   const [showRegPass, setShowRegPass] = useState<boolean>(false);
 

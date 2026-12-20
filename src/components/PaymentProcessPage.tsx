@@ -994,7 +994,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                 <div
                   className={`relative p-3.5 rounded-2xl border-2 ${theme.frameBg} ${theme.frameBorder} w-full max-w-[300px] shadow-xs`}
                 >
-                  <div className="bg-white rounded-xl p-3 border border-[#e2e8f0] relative">
+                  <div className="rgf-qr-safe bg-white rounded-xl p-3 border border-[#e2e8f0] relative">
                     <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[#f1f5f9]">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <img
