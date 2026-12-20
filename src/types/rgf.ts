@@ -128,9 +128,12 @@ export interface SiteConfig {
   planCloseReturnPercent?: number;
   dailySpinEnabled?: boolean;
   dailySpinVipOnly?: boolean;
+  dailySpinMode?: 'per_plan' | 'daily_vip';
+  spinsPerPlanPurchase?: number;
   dailySpinCooldownHours?: number;
   dailySpinMinWin?: number;
   dailySpinMaxWin?: number;
+  dailySpinRealPrizes?: number[];
   dailySpinDisplayPrizes?: number[];
 }
 
@@ -299,6 +302,8 @@ export interface ManagedUser {
   validReferralsCount?: number;
   teamSizeCount?: number;
   managementRole?: string | null;
+  spinCredits?: number;
+  totalSpinsUsed?: number;
 }
 
 export interface BoundPaymentAccount {
@@ -466,10 +471,13 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   planCloseReturnPercent: 100,
   dailySpinEnabled: true,
   dailySpinVipOnly: true,
+  dailySpinMode: 'per_plan',
+  spinsPerPlanPurchase: 1,
   dailySpinCooldownHours: 24,
-  dailySpinMinWin: 2.0,
+  dailySpinMinWin: 1.0,
   dailySpinMaxWin: 5.0,
-  dailySpinDisplayPrizes: [200, 300, 500, 800, 1000, 1200],
+  dailySpinRealPrizes: [1, 2, 3, 4, 5],
+  dailySpinDisplayPrizes: [200, 500, 800, 1000, 1200],
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [

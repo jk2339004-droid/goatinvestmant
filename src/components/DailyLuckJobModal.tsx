@@ -50,6 +50,8 @@ interface DailyLuckJobModalProps {
   checkedInToday: boolean;
   checkInStreak: number;
   lastSpinAt: number | null;
+  spinCredits: number;
+  totalSpinsUsed: number;
   lastLuckBonus: number | null;
   onSpinDailyLuck: (prizeAmount: number) => void;
   onSelectTierAction: (tier: InvestmentTier) => void;
@@ -129,6 +131,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   checkedInToday,
   checkInStreak,
   lastSpinAt,
+  spinCredits,
+  totalSpinsUsed,
   lastLuckBonus,
   onSpinDailyLuck,
   onSelectTierAction,
@@ -142,6 +146,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   const [showMemberList, setShowMemberList] = useState<boolean>(false);
   const [isSpinning, setIsSpinning] = useState<boolean>(false);
   const [wheelAngle, setWheelAngle] = useState<number>(0);
+  const [winningSliceIdx, setWinningSliceIdx] = useState<number | null>(null);
   const [showSpinPopup, setShowSpinPopup] = useState<boolean>(false);
   const [spinPopupWonAmount, setSpinPopupWonAmount] = useState<number | null>(null);
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
@@ -149,22 +154,60 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   const spinEnabled = siteConfig.dailySpinEnabled !== false;
   const vipOnly = siteConfig.dailySpinVipOnly !== false;
+  const spinMode = siteConfig.dailySpinMode || 'per_plan';
+  const spinsPerPlan = Math.max(1, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 1));
   const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
   const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
   const cooldownMs = cooldownHours * 60 * 60 * 1000;
-  const spinMinWin = Math.max(0, Number(siteConfig.dailySpinMinWin ?? 2.0) || 0);
-  const spinMaxWin = Math.max(spinMinWin, Number(siteConfig.dailySpinMaxWin ?? 5.0) || spinMinWin);
+
+  const realPrizes = useMemo(() => {
+    const raw = siteConfig.dailySpinRealPrizes;
+    if (Array.isArray(raw) && raw.length > 0 && raw.every((n) => typeof n === 'number' && !isNaN(n) && n >= 0)) {
+      return raw.slice(0, 6);
+    }
+    return [1, 2, 3, 4, 5];
+  }, [siteConfig.dailySpinRealPrizes]);
+
+  const spinMinWin = useMemo(() => Math.min(...realPrizes), [realPrizes]);
+  const spinMaxWin = useMemo(() => Math.max(...realPrizes), [realPrizes]);
+
   const displayPrizes = useMemo(() => {
     const raw = siteConfig.dailySpinDisplayPrizes;
-    if (Array.isArray(raw) && raw.length === 6 && raw.every((n) => typeof n === 'number' && !isNaN(n) && n >= 0)) {
-      return raw;
+    if (Array.isArray(raw) && raw.length > 0 && raw.every((n) => typeof n === 'number' && !isNaN(n) && n >= 0)) {
+      return raw.slice(0, 6);
     }
-    return [200, 300, 500, 800, 1000, 1200];
+    return [200, 500, 800, 1000, 1200];
   }, [siteConfig.dailySpinDisplayPrizes]);
 
+  // Build alternating wheel: real RM 1-5 prizes interleaved between high showcase prizes
+  const wheelSlices = useMemo(() => {
+    const slices: { amount: number; isReal: boolean }[] = [];
+    const maxLen = Math.max(realPrizes.length, displayPrizes.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (i < displayPrizes.length) {
+        slices.push({ amount: displayPrizes[i], isReal: false });
+      }
+      if (i < realPrizes.length) {
+        slices.push({ amount: realPrizes[i], isReal: true });
+      }
+    }
+    // Keep clean max of 12 wedges so labels stay sharp and readable
+    return slices.slice(0, 12);
+  }, [realPrizes, displayPrizes]);
+
+  const sliceCount = Math.max(2, wheelSlices.length);
+  const sliceDeg = 360 / sliceCount;
+
   const remainingSpinMs =
-    lastSpinAt !== null ? Math.max(0, lastSpinAt + cooldownMs - nowTs) : checkedInToday ? cooldownMs : 0;
-  const isSpinCoolingDown = remainingSpinMs > 0;
+    spinMode === 'daily_vip'
+      ? lastSpinAt !== null
+        ? Math.max(0, lastSpinAt + cooldownMs - nowTs)
+        : checkedInToday
+        ? cooldownMs
+        : 0
+      : 0;
+  const isSpinCoolingDown = spinMode === 'daily_vip' && remainingSpinMs > 0;
+  const noCreditsLeft = spinMode === 'per_plan' && spinCredits <= 0;
   const cooldownLabel = formatCooldownTimer(remainingSpinMs);
 
   // Tick every second while modal is open so the 24-hour cooldown countdown updates live
@@ -205,17 +248,24 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
     [spinMinWin]
   );
 
-  // Automatically open the 30-Day Daily Bonus Spin Notification Popup when Daily Try Luck + Job opens
+  // Automatically open the VIP Bonus Spin Popup when Daily Try Luck + Job opens
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       setShowSpinPopup(true);
-      setSpinPopupWonAmount(isSpinCoolingDown ? (lastLuckBonus ?? spinMinWin) : null);
+      setSpinPopupWonAmount(
+        (spinMode === 'daily_vip' && isSpinCoolingDown) || (spinMode === 'per_plan' && lastLuckBonus !== null)
+          ? lastLuckBonus
+          : null
+      );
+      if (lastLuckBonus === null) {
+        setWinningSliceIdx(null);
+      }
     }
     if (!isOpen) {
       setShowSpinPopup(false);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, isSpinCoolingDown, lastLuckBonus, spinMinWin]);
+  }, [isOpen, spinMode, isSpinCoolingDown, lastLuckBonus]);
 
   // Moderator application form state
   const enabledRanks = useMemo(
@@ -316,36 +366,52 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   if (!isOpen) return null;
 
-  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember);
+  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember || spinCredits > 0);
+  const canSpinRightNow = canTryLuckNow && !isSpinCoolingDown && !noCreditsLeft && !isSpinning;
 
   const handleTryYourLuck = () => {
     if (!spinEnabled) {
-      onShowToast('Daily Bonus Spin is currently paused by Admin.');
+      onShowToast('VIP Bonus Spin is currently paused by Admin.');
       return;
     }
-    if (vipOnly && !isVipMember) {
-      onShowToast('VIP Only! Purchase a paid plan (R1–R9) to unlock the 24-Hour Bonus Spin.');
+    if (vipOnly && !isVipMember && spinCredits <= 0) {
+      onShowToast('VIP Only! Buy a paid plan (R1–R9) to unlock Bonus Spin.');
+      return;
+    }
+    if (spinMode === 'per_plan' && spinCredits <= 0) {
+      onShowToast('No spin ticket left! Buy or upgrade a plan to earn another spin.');
       return;
     }
     if (isSpinning || isSpinCoolingDown) return;
 
-    setIsSpinning(true);
-    const chosenPrize = Number((Math.random() * (spinMaxWin - spinMinWin) + spinMinWin).toFixed(2));
-    const segments = displayPrizes;
-    const chosenIndex = Math.floor(Math.random() * segments.length);
+    // Pick ONLY from REAL winnable slices (never high showcase display-only slices)
+    const realIndices = wheelSlices
+      .map((s, idx) => (s.isReal ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (realIndices.length === 0) return;
 
-    const desiredMod = (360 - (chosenIndex * 60 + 30)) % 360;
+    const chosenIndex = realIndices[Math.floor(Math.random() * realIndices.length)];
+    const chosenPrize = Number(wheelSlices[chosenIndex].amount.toFixed(2));
+
+    setIsSpinning(true);
+    setWinningSliceIdx(null);
+    setSpinPopupWonAmount(null);
+
+    // Align exact wedge center beneath top center pointer (0 deg)
+    const sliceCenterDeg = chosenIndex * sliceDeg + sliceDeg / 2;
+    const desiredMod = ((360 - sliceCenterDeg) % 360 + 360) % 360;
     const currentMod = ((wheelAngle % 360) + 360) % 360;
     const deltaMod = (desiredMod - currentMod + 360) % 360;
-    const targetAngle = wheelAngle + 1440 + deltaMod;
+    const targetAngle = wheelAngle + 1800 + deltaMod;
     setWheelAngle(targetAngle);
 
     window.setTimeout(() => {
       setIsSpinning(false);
       setNowTs(Date.now());
+      setWinningSliceIdx(chosenIndex);
       setSpinPopupWonAmount(chosenPrize);
       onSpinDailyLuck(chosenPrize);
-    }, 1850);
+    }, 2850);
   };
 
   const handleApplyModeratorSubmit = (e: React.FormEvent) => {
@@ -641,106 +707,125 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                 </div>
               </div>
 
-              {/* Interactive 30-Day Daily Try Luck Spin Summary Card */}
-              <div className="rounded-2xl border-2 border-[#eab308]/75 bg-gradient-to-br from-[#fffef5] to-[#fef3c7] p-4 space-y-3 shadow-xs">
+              {/* Interactive VIP Bonus Spin Summary Card */}
+              <div className="rounded-2xl border-2 border-[#eab308]/80 bg-gradient-to-br from-[#0f3d21] via-[#14532d] to-[#1a5c34] p-4 space-y-3 shadow-sm text-white">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 space-y-1">
-                    <span className="text-[11px] font-extrabold text-[#92400e] block">
-                      {vipOnly ? 'VIP Bonus Spin' : 'Daily Bonus Spin'} · Day {currentCycleDay} / 30
-                    </span>
-                    <p className="text-xs font-extrabold text-[#132a1c] tabular-nums">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-1.5 py-0.5 rounded bg-[#facc15] text-[#451a03] text-[9.5px] font-black uppercase">
+                        {vipOnly ? 'VIP EXCLUSIVE' : 'BONUS SPIN'}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/15 text-[#fef08a] text-[9.5px] font-extrabold tabular-nums">
+                        {spinMode === 'per_plan'
+                          ? `${spinCredits} Spin${spinCredits === 1 ? '' : 's'} Ready`
+                          : `Every ${cooldownHours}h`}
+                      </span>
+                    </div>
+                    <p className="text-xs font-extrabold text-white tabular-nums">
                       {!spinEnabled
                         ? 'Spin Temporarily Paused by Admin'
                         : !canTryLuckNow
-                        ? 'VIP Only · Paid Plan Required (Not Free)'
+                        ? 'Buy a Paid Plan (R1–R9) to Unlock'
+                        : noCreditsLeft
+                        ? `0 Spins Left · Buy Plan (+${spinsPerPlan} Spin)`
                         : isSpinCoolingDown
                         ? `Next Spin in ${cooldownLabel}`
-                        : `Win RM ${spinMinWin.toFixed(2)} – RM ${spinMaxWin.toFixed(2)} Every ${cooldownHours}h`}
+                        : `Win RM ${spinMinWin.toFixed(0)} – RM ${spinMaxWin.toFixed(0)} Guaranteed`}
                     </p>
-                    <p className="text-[10.5px] text-[#78350f]">
-                      30-Day Est. Min: <strong>RM {thirtyDayMinTotal.toFixed(2)}</strong> · Once every {cooldownHours} hours.
+                    <p className="text-[10.5px] text-emerald-100/85 tabular-nums">
+                      {spinMode === 'per_plan'
+                        ? `1 Plan Buy = ${spinsPerPlan} Spin · Used: ${totalSpinsUsed}`
+                        : `30-Day Est. Min: RM ${thirtyDayMinTotal.toFixed(2)}`}
                     </p>
                   </div>
 
-                  {/* Mini Rotating Lucky Wheel Visual */}
+                  {/* Mini Alternating Wheel Icon */}
                   <button
                     type="button"
                     onClick={() => setShowSpinPopup(true)}
-                    aria-label="Open VIP Daily Spin Wheel"
+                    aria-label="Open VIP Bonus Spin Wheel"
                     className="relative w-16 h-16 shrink-0 flex items-center justify-center group"
                   >
                     <svg
                       viewBox="0 0 80 80"
-                      className="w-16 h-16 drop-shadow-xs group-hover:scale-105 transition-transform"
+                      className="w-16 h-16 drop-shadow-md group-hover:scale-105 transition-transform"
                       style={{
                         transform: `rotate(${wheelAngle}deg)`,
-                        transition: 'transform 1.85s cubic-bezier(0.16, 1, 0.3, 1)'
+                        transition: 'transform 2.85s cubic-bezier(0.12, 0.85, 0.2, 1)'
                       }}
                     >
-                      <circle cx="40" cy="40" r="36" fill="#ffffff" stroke="#ca8a04" strokeWidth="3" />
-                      <path d="M40 4 A36 36 0 0 1 76 40 L40 40 Z" fill="#fef08a" />
-                      <path d="M76 40 A36 36 0 0 1 40 76 L40 40 Z" fill="#22c55e" />
-                      <path d="M40 76 A36 36 0 0 1 4 40 L40 40 Z" fill="#facc15" />
-                      <path d="M4 40 A36 36 0 0 1 40 4 L40 40 Z" fill="#15803d" />
-                      <circle cx="40" cy="40" r="11" fill="#14532d" stroke="#fde047" strokeWidth="2.5" />
+                      <circle cx="40" cy="40" r="37" fill="#052e16" stroke="#facc15" strokeWidth="3" />
+                      {wheelSlices.map((s, idx) => {
+                        const start = idx * sliceDeg - 90;
+                        const end = start + sliceDeg;
+                        const toRad = (d: number) => (d * Math.PI) / 180;
+                        const x1 = 40 + 34 * Math.cos(toRad(start));
+                        const y1 = 40 + 34 * Math.sin(toRad(start));
+                        const x2 = 40 + 34 * Math.cos(toRad(end));
+                        const y2 = 40 + 34 * Math.sin(toRad(end));
+                        return (
+                          <path
+                            key={idx}
+                            d={`M40 40 L${x1.toFixed(2)} ${y1.toFixed(2)} A34 34 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
+                            fill={s.isReal ? '#22c55e' : '#b45309'}
+                            stroke="#ffffff"
+                            strokeWidth="0.7"
+                          />
+                        );
+                      })}
+                      <circle cx="40" cy="40" r="11" fill="#052e16" stroke="#fde047" strokeWidth="2.5" />
                       <text
                         x="40"
-                        y="43.5"
+                        y="43"
                         textAnchor="middle"
-                        fontSize="8.5"
+                        fontSize="8"
                         fontWeight="900"
                         fill="#fef08a"
                       >
-                        {vipOnly ? 'VIP' : `${cooldownHours}H`}
+                        {spinCredits > 0 ? `${spinCredits}×` : 'VIP'}
                       </text>
                     </svg>
-                    <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[9px] border-t-[#dc2626] absolute -top-1 left-1/2 -translate-x-1/2" />
+                    <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[9px] border-t-[#facc15] absolute -top-1 left-1/2 -translate-x-1/2" />
                   </button>
                 </div>
 
-                {/* Full 30-Day Progress Grid (Day 1 - Day 30) */}
-                <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
-                  {thirtyDaySchedule.map((item) => {
-                    const isDone = item.day <= completedCycleDays;
-                    const isTodayTarget = !isSpinCoolingDown && canTryLuckNow && item.day === currentCycleDay;
-                    return (
-                      <div
-                        key={item.day}
-                        className={`py-1 px-0.5 rounded-lg border font-bold tabular-nums leading-tight ${
-                          isDone
-                            ? 'bg-[#16a34a] border-[#15803d] text-white'
-                            : isTodayTarget
-                            ? 'bg-[#fef08a] border-[#d97706] text-[#78350f] ring-1 ring-[#f59e0b]'
-                            : item.isMilestone
-                            ? 'bg-[#fffbeb] border-[#f59e0b] text-[#92400e]'
-                            : 'bg-white border-[#fde68a] text-[#92400e]'
-                        }`}
-                      >
-                        <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
-                        <span className="block text-[8.5px] opacity-90">RM{spinMinWin.toFixed(0)}–{spinMaxWin.toFixed(0)}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowSpinPopup(true)}
-                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] border-b-[3px] border-[#052e16] active:border-b active:translate-y-[1px] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
-                  >
-                    {!canTryLuckNow ? <Lock className="w-4 h-4 text-[#fef08a] shrink-0" /> : <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />}
-                    <span className="tabular-nums">
-                      {!spinEnabled
-                        ? 'Spin Currently Paused'
-                        : !canTryLuckNow
-                        ? 'Unlock VIP Bonus Spin (Paid Plan Required)'
-                        : isSpinCoolingDown
-                        ? `Next Spin in ${cooldownLabel} (Day ${currentCycleDay}/30 ✓)`
-                        : `Open Day ${currentCycleDay}/30 VIP Bonus Spin`}
+                {/* Real Winnable Chips */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-emerald-200">Real Prizes:</span>
+                  {realPrizes.map((amt, idx) => (
+                    <span
+                      key={`${amt}-${idx}`}
+                      className="px-2 py-0.5 rounded-lg bg-[#22c55e]/25 border border-[#4ade80]/60 text-[10.5px] font-extrabold text-[#dcfce7] tabular-nums"
+                    >
+                      RM {Number(amt).toFixed(0)}
                     </span>
-                  </button>
+                  ))}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSpinPopup(true)}
+                  className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#facc15] via-[#eab308] to-[#f59e0b] hover:brightness-105 text-[#451a03] text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-xs transition"
+                >
+                  {!canTryLuckNow || noCreditsLeft ? (
+                    <Lock className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="tabular-nums">
+                    {!spinEnabled
+                      ? 'Spin Currently Paused'
+                      : !canTryLuckNow
+                      ? 'Unlock VIP Bonus Spin (Paid Plan Required)'
+                      : noCreditsLeft
+                      ? `Open Spin Wheel (0 Left · Buy Plan for +${spinsPerPlan})`
+                      : isSpinCoolingDown
+                      ? `Next Spin in ${cooldownLabel}`
+                      : spinMode === 'per_plan'
+                      ? `Spin Now (${spinCredits} Ticket${spinCredits === 1 ? '' : 's'} Ready)`
+                      : `Open VIP Bonus Spin`}
+                  </span>
+                </button>
               </div>
             </div>
           )}
@@ -1600,19 +1685,19 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
         </div>
       </div>
 
-      {/* ==================== 30-DAY DAILY BONUS SPIN NOTIFICATION POPUP ==================== */}
+      {/* ==================== UNIQUE VIP BONUS SPIN WHEEL POPUP ==================== */}
       {showSpinPopup && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="30-Day Daily Bonus Spin Notification"
-          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3"
+          aria-label="VIP Plan Bonus Spin Wheel"
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-xs flex items-center justify-center p-3"
         >
-          <div className="bg-gradient-to-b from-[#fffef5] to-white w-full max-w-[410px] rounded-3xl border-2 border-[#eab308] shadow-2xl overflow-hidden animate-pop-in flex flex-col max-h-[90vh]">
-            {/* Popup Notification Header */}
-            <div className="px-4 py-3 bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] text-white flex items-center justify-between gap-2 shrink-0">
+          <div className="bg-gradient-to-b from-[#062e18] via-[#0c3f22] to-[#082b16] w-full max-w-[420px] rounded-3xl border-2 border-[#facc15] shadow-2xl overflow-hidden animate-pop-in flex flex-col max-h-[92vh] text-white">
+            {/* Popup Header */}
+            <div className="px-4 py-3 bg-[#042111]/80 border-b border-[#facc15]/30 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#facc15] text-[#451a03] flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#fef08a] to-[#eab308] text-[#451a03] flex items-center justify-center shrink-0 shadow-xs">
                   <Gift className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
@@ -1622,81 +1707,153 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         VIP ONLY
                       </span>
                     )}
-                    <span className="px-1.5 py-0.5 rounded bg-[#fef08a] text-[#451a03] text-[9.5px] font-black uppercase">
-                      DAY {currentCycleDay} / 30
+                    <span className="px-1.5 py-0.5 rounded bg-[#16a34a] text-[#dcfce7] text-[9.5px] font-black uppercase tabular-nums">
+                      {spinMode === 'per_plan'
+                        ? `${spinCredits} SPIN${spinCredits === 1 ? '' : 'S'} LEFT`
+                        : `EVERY ${cooldownHours}H`}
                     </span>
                   </div>
-                  <h4 className="text-[13.5px] font-extrabold leading-tight truncate mt-0.5">
-                    {vipOnly ? 'VIP Daily Bonus Spin' : 'Daily Bonus Spin'} · Every {cooldownHours}h
+                  <h4 className="text-[13.5px] font-extrabold leading-tight truncate mt-0.5 text-[#fef08a]">
+                    RGF Lucky Reward Wheel
                   </h4>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSpinPopup(false)}
-                aria-label="Close Daily Bonus Spin notification"
-                className="w-10 h-10 min-w-[44px] min-h-[44px] -mr-1.5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0 transition"
+                aria-label="Close VIP Bonus Spin Wheel"
+                className="w-10 h-10 min-w-[44px] min-h-[44px] -mr-1.5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0 transition"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Popup Scrollable Content */}
+            {/* Popup Body */}
             <div className="p-4 space-y-3.5 overflow-y-auto">
-              {/* Admin-Managed Daily Bonus & Cooldown Banner */}
-              <div className="bg-[#edf6ef] border border-[#b8dfc0] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+              {/* Ticket & Rule Status Strip */}
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
                 <div>
-                  <span className="text-[10.5px] font-bold text-[#3f5949] block">
-                    {vipOnly ? 'VIP Spin Win Range' : 'Daily Spin Win Range'}
+                  <span className="text-[10px] font-bold text-emerald-200/90 block uppercase tracking-wide">
+                    Spin Tickets
                   </span>
-                  <strong className="text-sm font-extrabold text-[#14532d]">
-                    RM {spinMinWin.toFixed(2)} – RM {spinMaxWin.toFixed(2)}
+                  <strong className="text-base font-black text-[#fef08a]">
+                    {spinMode === 'per_plan'
+                      ? `${spinCredits} Available`
+                      : isSpinCoolingDown
+                      ? 'Cooling Down'
+                      : '1 Ready'}
                   </strong>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10.5px] font-bold text-[#3f5949] block">
-                    {isSpinCoolingDown ? 'Next Spin In' : 'Spin Interval'}
+                  <span className="text-[10px] font-bold text-emerald-200/90 block uppercase tracking-wide">
+                    {spinMode === 'per_plan' ? 'Unlock Rule' : 'Interval'}
                   </span>
-                  <strong className="text-sm font-extrabold text-[#15803d] font-mono">
-                    {isSpinCoolingDown ? cooldownLabel : `Every ${cooldownHours}h`}
+                  <strong className="text-xs font-extrabold text-white">
+                    {spinMode === 'per_plan'
+                      ? `1 Plan Buy = ${spinsPerPlan} Spin`
+                      : isSpinCoolingDown
+                      ? cooldownLabel
+                      : `Every ${cooldownHours}h`}
                   </strong>
                 </div>
               </div>
 
-              {/* Large Interactive 6-Slice Spin Wheel */}
-              <div className="flex flex-col items-center justify-center pt-1">
-                <div className="relative w-52 h-52 flex items-center justify-center">
-                  {/* Top Red Pointer */}
-                  <div className="w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-t-[16px] border-t-[#dc2626] absolute -top-2 left-1/2 -translate-x-1/2 z-20 drop-shadow" />
+              {/* Large Unique Alternating Wheel (Showcase High Values + Real RM 1–5) */}
+              <div className="flex flex-col items-center justify-center py-1">
+                <div className="relative w-[264px] h-[264px] flex items-center justify-center">
+                  {/* Soft ambient ring glow */}
+                  <div className="absolute inset-2 rounded-full bg-[#facc15]/15 blur-lg pointer-events-none" />
+
+                  {/* Top Precision Pointer Needle */}
+                  <div className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center drop-shadow-lg pointer-events-none">
+                    <div className="w-4 h-4 rounded-full bg-[#facc15] border-2 border-[#7f1d1d] -mb-2 shadow-xs" />
+                    <div className="w-0 h-0 border-l-[11px] border-l-transparent border-r-[11px] border-r-transparent border-t-[20px] border-t-[#ef4444]" />
+                  </div>
+
+                  {/* Rotating SVG Wheel */}
                   <svg
-                    viewBox="0 0 200 200"
-                    className="w-52 h-52 drop-shadow-md"
+                    viewBox="0 0 240 240"
+                    className="w-[264px] h-[264px] drop-shadow-2xl relative z-10"
                     style={{
                       transform: `rotate(${wheelAngle}deg)`,
-                      transition: 'transform 1.85s cubic-bezier(0.14, 0.88, 0.24, 1)'
+                      transition: isSpinning
+                        ? 'transform 2.85s cubic-bezier(0.12, 0.85, 0.2, 1)'
+                        : 'none'
                     }}
                   >
-                    <circle cx="100" cy="100" r="96" fill="#14532d" stroke="#eab308" strokeWidth="5" />
-                    {displayPrizes.map((prize, idx) => {
-                      const startDeg = idx * 60 - 90;
-                      const endDeg = startDeg + 60;
-                      const midDeg = startDeg + 30;
-                      const toRad = (d: number) => (d * Math.PI) / 180;
-                      const x1 = 100 + 91 * Math.cos(toRad(startDeg));
-                      const y1 = 100 + 91 * Math.sin(toRad(startDeg));
-                      const x2 = 100 + 91 * Math.cos(toRad(endDeg));
-                      const y2 = 100 + 91 * Math.sin(toRad(endDeg));
-                      const tx = 100 + 60 * Math.cos(toRad(midDeg));
-                      const ty = 100 + 60 * Math.sin(toRad(midDeg));
-                      const colors = ['#fef08a', '#16a34a', '#fde047', '#15803d', '#facc15', '#14532d'];
-                      const textColors = ['#78350f', '#ffffff', '#78350f', '#ffffff', '#451a03', '#fef08a'];
+                    {/* Outer Brushed Gold Rim */}
+                    <circle cx="120" cy="120" r="116" fill="#14532d" stroke="#facc15" strokeWidth="6" />
+                    <circle cx="120" cy="120" r="108" fill="#052e16" stroke="#fde047" strokeWidth="1.5" />
+
+                    {/* Decorative Marquee Lights around the Bezel */}
+                    {Array.from({ length: 16 }).map((_, i) => {
+                      const a = ((i * 360) / 16 - 90) * (Math.PI / 180);
+                      const lx = 120 + 112 * Math.cos(a);
+                      const ly = 120 + 112 * Math.sin(a);
                       return (
-                        <g key={idx}>
+                        <circle
+                          key={`bulb-${i}`}
+                          cx={lx.toFixed(2)}
+                          cy={ly.toFixed(2)}
+                          r={i % 2 === 0 ? '2.6' : '1.9'}
+                          fill={i % 2 === 0 ? '#fef08a' : '#f97316'}
+                          opacity={isSpinning ? '1' : '0.9'}
+                        />
+                      );
+                    })}
+
+                    {/* Alternating Prize Wedges */}
+                    {wheelSlices.map((slice, idx) => {
+                      const startDeg = idx * sliceDeg - 90;
+                      const endDeg = startDeg + sliceDeg;
+                      const midDeg = startDeg + sliceDeg / 2;
+                      const toRad = (d: number) => (d * Math.PI) / 180;
+                      const outerR = 104;
+                      const x1 = 120 + outerR * Math.cos(toRad(startDeg));
+                      const y1 = 120 + outerR * Math.sin(toRad(startDeg));
+                      const x2 = 120 + outerR * Math.cos(toRad(endDeg));
+                      const y2 = 120 + outerR * Math.sin(toRad(endDeg));
+                      const tx = 120 + 70 * Math.cos(toRad(midDeg));
+                      const ty = 120 + 70 * Math.sin(toRad(midDeg));
+                      const largeArc = sliceDeg > 180 ? 1 : 0;
+
+                      const isWinner = winningSliceIdx === idx;
+                      const hasFinishedWin = winningSliceIdx !== null && !isSpinning;
+
+                      // High-value display slices = warm royal amber/crimson; Real RM 1–5 slices = crisp mint/emerald
+                      const fillColor = isWinner
+                        ? '#22c55e'
+                        : slice.isReal
+                        ? idx % 4 === 1
+                          ? '#ecfdf5'
+                          : '#dcfce7'
+                        : idx % 4 === 0
+                        ? '#991b1b'
+                        : '#b45309';
+
+                      const textColor = isWinner
+                        ? '#ffffff'
+                        : slice.isReal
+                        ? '#065f46'
+                        : '#fef08a';
+
+                      const labelText = `RM ${Number(slice.amount).toFixed(
+                        Number.isInteger(slice.amount) ? 0 : 1
+                      )}`;
+
+                      return (
+                        <g
+                          key={`slice-${idx}`}
+                          style={{
+                            opacity: hasFinishedWin && !isWinner ? 0.52 : 1,
+                            transition: 'opacity 300ms ease'
+                          }}
+                        >
                           <path
-                            d={`M100 100 L${x1.toFixed(2)} ${y1.toFixed(2)} A91 91 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
-                            fill={colors[idx]}
-                            stroke="#ffffff"
-                            strokeWidth="1.5"
+                            d={`M120 120 L${x1.toFixed(2)} ${y1.toFixed(2)} A${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
+                            fill={fillColor}
+                            stroke={isWinner ? '#fef08a' : '#f8fafc'}
+                            strokeWidth={isWinner ? '3.2' : '1.4'}
                           />
                           <text
                             x={tx.toFixed(2)}
@@ -1704,110 +1861,131 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                             textAnchor="middle"
                             dominantBaseline="central"
                             transform={`rotate(${midDeg + 90}, ${tx.toFixed(2)}, ${ty.toFixed(2)})`}
-                            fontSize="10.5"
+                            fontSize={slice.isReal ? '11.5' : '10.5'}
                             fontWeight="900"
-                            fill={textColors[idx]}
+                            fill={textColor}
                           >
-                            RM {Number(prize).toFixed(0)}
+                            {labelText}
                           </text>
                         </g>
                       );
                     })}
-                    <circle cx="100" cy="100" r="24" fill="#14532d" stroke="#fde047" strokeWidth="3.5" />
+
+                    {/* Center 3D Hub Cap */}
+                    <circle cx="120" cy="120" r="29" fill="#042111" stroke="#facc15" strokeWidth="4" />
+                    <circle cx="120" cy="120" r="22" fill="#14532d" stroke="#fde047" strokeWidth="1.5" />
                     <text
-                      x="100"
-                      y="97"
+                      x="120"
+                      y="117"
                       textAnchor="middle"
-                      fontSize="8.5"
+                      fontSize="10"
                       fontWeight="900"
                       fill="#fef08a"
                     >
-                      DAY {currentCycleDay}
+                      {isSpinning ? '···' : canSpinRightNow ? 'SPIN' : 'VIP'}
                     </text>
                     <text
-                      x="100"
-                      y="109"
+                      x="120"
+                      y="129"
                       textAnchor="middle"
-                      fontSize="7.5"
+                      fontSize="7"
                       fontWeight="800"
-                      fill="#ffffff"
+                      fill="#bbf7d0"
                     >
-                      SPIN
+                      {spinMode === 'per_plan' ? `${spinCredits} LEFT` : 'LUCKY'}
                     </text>
                   </svg>
+
+                  {/* Transparent Center Click Target when ready */}
+                  {canSpinRightNow && (
+                    <button
+                      type="button"
+                      onClick={handleTryYourLuck}
+                      aria-label="Spin the wheel now"
+                      className="absolute w-16 h-16 rounded-full z-20 cursor-pointer"
+                    />
+                  )}
                 </div>
 
-                {isSpinCoolingDown && (spinPopupWonAmount !== null || lastLuckBonus !== null) && (
-                  <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-[#dcfce7] border border-[#86efac] text-center space-y-0.5">
-                    <p className="text-xs font-extrabold text-[#14532d] tabular-nums">
-                      Day {currentCycleDay} Bonus Won: +RM{' '}
-                      {(spinPopupWonAmount ?? lastLuckBonus ?? spinMinWin).toFixed(2)} Credited!
+                {/* Winning Result Banner (Highlights Exact Real Amount Won) */}
+                {spinPopupWonAmount !== null && !isSpinning && (
+                  <div className="mt-3 w-full px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#16a34a] to-[#15803d] border-2 border-[#fef08a] text-center shadow-lg animate-pop-in">
+                    <p className="text-[11px] font-bold text-[#fef08a] uppercase tracking-wider">
+                      Congratulations! Pointer Landed On
                     </p>
-                    <p className="text-[10.5px] font-bold text-[#15803d] font-mono tabular-nums inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      <span>Next spin unlocks in {cooldownLabel}</span>
+                    <p className="text-xl font-black text-white tabular-nums mt-0.5">
+                      +RM {spinPopupWonAmount.toFixed(2)} Credited!
+                    </p>
+                    <p className="text-[10.5px] font-semibold text-emerald-100 mt-0.5">
+                      {spinMode === 'per_plan'
+                        ? spinCredits > 0
+                          ? `${spinCredits} spin ticket(s) remaining.`
+                          : `Used your plan spin! Buy another plan to unlock +${spinsPerPlan} spin.`
+                        : `Next spin unlocks in ${cooldownLabel}`}
                     </p>
                   </div>
                 )}
               </div>
 
-              {/* 30-Day Streak & Milestone Calendar inside Notification */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-extrabold text-[#3f5949]">
-                  <span className="inline-flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-[#16a34a]" />
-                    <span>30-Day {vipOnly ? 'VIP ' : ''}Bonus Tracker</span>
+              {/* Real Winnable Amount Chips (Shows Which Exact Value Was Selected) */}
+              <div className="bg-white/5 border border-white/15 rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="font-extrabold text-[#bbf7d0] inline-flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-[#facc15]" />
+                    <span>Real Instant Cash Prizes</span>
                   </span>
-                  <span className="tabular-nums text-[#15803d]">
-                    {completedCycleDays} / 30 Claimed
+                  <span className="text-emerald-200/80 font-bold tabular-nums">
+                    RM {spinMinWin.toFixed(0)} – RM {spinMaxWin.toFixed(0)}
                   </span>
                 </div>
-                <div className="grid grid-cols-6 gap-1 text-center text-[9.5px]">
-                  {thirtyDaySchedule.map((item) => {
-                    const isDone = item.day <= completedCycleDays;
-                    const isTodayTarget = !isSpinCoolingDown && canTryLuckNow && item.day === currentCycleDay;
+                <div className="grid grid-cols-5 gap-1.5">
+                  {realPrizes.map((amt, idx) => {
+                    const isWonChip =
+                      spinPopupWonAmount !== null &&
+                      !isSpinning &&
+                      Math.abs(spinPopupWonAmount - amt) < 0.01;
                     return (
                       <div
-                        key={item.day}
-                        className={`py-1 px-0.5 rounded-lg border font-bold tabular-nums leading-tight ${
-                          isDone
-                            ? 'bg-[#16a34a] border-[#15803d] text-white'
-                            : isTodayTarget
-                            ? 'bg-[#fef08a] border-[#d97706] text-[#78350f] ring-2 ring-[#f59e0b]/70'
-                            : item.isMilestone
-                            ? 'bg-[#fffbeb] border-[#f59e0b] text-[#92400e]'
-                            : 'bg-[#f7f9f5] border-[#dce6de] text-[#4b6355]'
+                        key={`chip-${idx}-${amt}`}
+                        className={`py-1.5 rounded-xl text-center text-[11px] font-black tabular-nums border transition ${
+                          isWonChip
+                            ? 'bg-[#facc15] text-[#451a03] border-white scale-105 shadow-md'
+                            : 'bg-[#14532d] text-[#dcfce7] border-[#22c55e]/50'
                         }`}
                       >
-                        <span className="block text-[9px]">D{item.day}{isDone ? '✓' : ''}</span>
-                        <span className="block text-[8.5px]">RM{spinMinWin.toFixed(0)}–{spinMaxWin.toFixed(0)}</span>
+                        RM {Number(amt).toFixed(0)}
                       </div>
                     );
                   })}
                 </div>
+                <p className="text-[10px] text-emerald-100/75 text-center leading-snug">
+                  High-value gold/red slots ({displayPrizes.map((n) => `RM ${n}`).join(', ')}) are Grand Event showcase tiers.
+                </p>
               </div>
 
               {/* Action CTA */}
               {!spinEnabled ? (
                 <div className="space-y-2">
-                  <div className="bg-[#f1f5f9] border border-[#cbd5e1] rounded-xl px-3 py-2.5 text-[11px] font-bold text-[#334155] flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>Daily Bonus Spin is temporarily paused by Admin. Please check back soon.</span>
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-3 py-2.5 text-[11px] font-bold text-emerald-100 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-[#facc15] shrink-0" />
+                    <span>VIP Bonus Spin is temporarily paused by Admin.</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowSpinPopup(false)}
-                    className="w-full min-h-[42px] rounded-xl bg-[#14532d] text-white text-xs font-extrabold"
+                    className="w-full min-h-[42px] rounded-xl bg-white/15 hover:bg-white/20 text-white text-xs font-extrabold"
                   >
                     Close
                   </button>
                 </div>
-              ) : !canTryLuckNow ? (
+              ) : !canTryLuckNow || noCreditsLeft ? (
                 <div className="space-y-2">
-                  <div className="bg-[#fffbeb] border border-[#f59e0b] rounded-xl px-3 py-2.5 text-[11px] font-bold text-[#92400e] flex items-start gap-2">
-                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="bg-[#f59e0b]/20 border border-[#facc15]/60 rounded-xl px-3 py-2.5 text-[11px] font-bold text-[#fef08a] flex items-start gap-2">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#facc15]" />
                     <span>
-                      <strong>VIP Members Only:</strong> Purchase any paid investment plan (R1–R9) to unlock the {cooldownHours}-hour Bonus Spin. Free / Intern plan cannot spin.
+                      {!canTryLuckNow
+                        ? `VIP Members Only: Buy any paid plan (R1–R9) to unlock +${spinsPerPlan} Bonus Spin ticket.`
+                        : `You have 0 spins left! Every paid plan purchase unlocks +${spinsPerPlan} new VIP spin ticket.`}
                     </span>
                   </div>
                   <button
@@ -1817,9 +1995,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       setActiveTab('jobs');
                       setJobSubTab('farm');
                     }}
-                    className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#b45309] to-[#d97706] hover:from-[#92400e] hover:to-[#b45309] text-white text-xs font-extrabold shadow-xs"
+                    className="w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#facc15] via-[#eab308] to-[#f59e0b] hover:brightness-105 text-[#451a03] text-xs font-black shadow-md"
                   >
-                    Upgrade to VIP Plan (R1–R9) →
+                    Buy Plan to Unlock +{spinsPerPlan} Spin →
                   </button>
                 </div>
               ) : (
@@ -1828,27 +2006,29 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     type="button"
                     onClick={handleTryYourLuck}
                     disabled={isSpinCoolingDown || isSpinning}
-                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#14532d] via-[#16a34a] to-[#15803d] disabled:from-[#dce6de] disabled:to-[#dce6de] disabled:text-[#5c7264] border-b-[3px] border-[#052e16] disabled:border-[#c3d3c6] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#facc15] via-[#eab308] to-[#f59e0b] disabled:from-white/15 disabled:to-white/15 disabled:text-white/60 text-[#451a03] text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-lg transition"
                   >
                     {isSpinCoolingDown ? (
                       <Clock className="w-4 h-4 shrink-0" />
                     ) : (
-                      <Sparkles className="w-4 h-4 text-[#fef08a] shrink-0" />
+                      <Sparkles className="w-4 h-4 shrink-0" />
                     )}
                     <span className="tabular-nums">
                       {isSpinCoolingDown
                         ? `Next Spin in ${cooldownLabel}`
                         : isSpinning
-                        ? 'Spinning VIP Bonus Wheel...'
-                        : `Spin Day ${currentCycleDay} VIP Bonus Now`}
+                        ? 'Spinning Wheel...'
+                        : spinMode === 'per_plan'
+                        ? `SPIN NOW (${spinCredits} Ticket${spinCredits === 1 ? '' : 's'} Left)`
+                        : 'SPIN VIP BONUS NOW'}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowSpinPopup(false)}
-                    className="w-full min-h-[38px] rounded-xl bg-[#edf6ef] text-[#14532d] text-[11.5px] font-extrabold hover:bg-[#dcfce7] transition"
+                    className="w-full min-h-[38px] rounded-xl bg-white/10 hover:bg-white/15 text-emerald-100 text-[11.5px] font-bold transition"
                   >
-                    Continue to My Position &amp; Job Hub
+                    Back to My Position &amp; Job Hub
                   </button>
                 </div>
               )}

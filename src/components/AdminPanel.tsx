@@ -97,6 +97,9 @@ interface AdminPanelProps {
   onAdminAssignPlan: (planId: string | null) => void;
   onAdminResetUserToZero: () => void;
   onAdminResetDailyProgress: () => void;
+  onAdminAdjustSpinCredits: (userId: string, mode: 'add1' | 'add3' | 'reset') => void;
+  activeSpinCredits: number;
+  activeTotalSpinsUsed: number;
   onResetAllDefaults: () => void;
   userProfile?: UserProfile;
   managedUsers: ManagedUser[];
@@ -177,6 +180,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAdminAssignPlan,
   onAdminResetUserToZero,
   onAdminResetDailyProgress,
+  onAdminAdjustSpinCredits,
+  activeSpinCredits,
+  activeTotalSpinsUsed,
   onResetAllDefaults,
   userProfile,
   managedUsers,
@@ -268,10 +274,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [manualReturnUserId, setManualReturnUserId] = useState<string>(activeSessionUserId);
   const [manualReturnAmount, setManualReturnAmount] = useState<string>('150');
   const [manualReturnNote, setManualReturnNote] = useState<string>('Old Plan Closed Return Bonus');
+  const [spinRealDraft, setSpinRealDraft] = useState<string>(() =>
+    (siteConfig.dailySpinRealPrizes && siteConfig.dailySpinRealPrizes.length > 0
+      ? siteConfig.dailySpinRealPrizes
+      : [1, 2, 3, 4, 5]
+    ).join(', ')
+  );
   const [spinDisplayDraft, setSpinDisplayDraft] = useState<string>(() =>
-    (siteConfig.dailySpinDisplayPrizes && siteConfig.dailySpinDisplayPrizes.length === 6
+    (siteConfig.dailySpinDisplayPrizes && siteConfig.dailySpinDisplayPrizes.length > 0
       ? siteConfig.dailySpinDisplayPrizes
-      : [200, 300, 500, 800, 1000, 1200]
+      : [200, 500, 800, 1000, 1200]
     ).join(', ')
   );
 
@@ -953,13 +965,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     onClick={onAdminResetDailyProgress}
                     className="px-2.5 py-1.5 rounded-lg bg-[#fef3c7] hover:bg-[#fde68a] border border-[#f59e0b] text-[#78350f] text-[10.5px] font-extrabold transition"
                   >
-                    Reset 24h Spin Cooldown
+                    Reset Daily / Cooldown
+                  </button>
+                </div>
+
+                {/* Spin Rule Mode Selector */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#fef3c7] rounded-xl border border-[#fde68a]">
+                  <button
+                    type="button"
+                    onClick={() => updateConfig('dailySpinMode', 'per_plan')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-extrabold transition ${
+                      (siteConfig.dailySpinMode || 'per_plan') === 'per_plan'
+                        ? 'bg-[#14532d] text-white shadow-xs'
+                        : 'text-[#78350f] hover:bg-white/60'
+                    }`}
+                  >
+                    Per Plan Buy (1 = X Spin)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateConfig('dailySpinMode', 'daily_vip')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-extrabold transition ${
+                      siteConfig.dailySpinMode === 'daily_vip'
+                        ? 'bg-[#14532d] text-white shadow-xs'
+                        : 'text-[#78350f] hover:bg-white/60'
+                    }`}
+                  >
+                    Daily Cooldown (Every Xh)
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
-                    <span className="font-bold text-[#132a1c]">Enable Daily Spin</span>
+                    <span className="font-bold text-[#132a1c]">Enable Spin Wheel</span>
                     <input
                       type="checkbox"
                       checked={siteConfig.dailySpinEnabled !== false}
@@ -978,9 +1016,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="font-bold text-[#3f5949] block mb-1">Cooldown (Hours)</label>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Spins Earned per Plan Buy
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={siteConfig.spinsPerPlanPurchase ?? 1}
+                      onChange={(e) =>
+                        updateConfig(
+                          'spinsPerPlanPurchase',
+                          Math.max(1, Math.min(10, Math.floor(Number(e.target.value) || 1)))
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-[#3f5949] block mb-1">
+                      Cooldown Hours (Daily Mode)
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -995,49 +1053,67 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
                     />
                   </div>
-                  <div>
-                    <label className="font-bold text-[#3f5949] block mb-1">Min Win (RM)</label>
+                </div>
+
+                {/* Real Winnable Prizes (Wheel lands ONLY on these!) */}
+                <div className="bg-[#f0fdf4] border border-[#86efac] rounded-xl p-2.5 space-y-1.5">
+                  <label className="font-extrabold text-[#14532d] block">
+                    Real Winnable Prizes (RM — pointer stops ONLY here)
+                  </label>
+                  <div className="flex gap-2">
                     <input
-                      type="number"
-                      step="0.5"
-                      min={0}
-                      value={siteConfig.dailySpinMinWin ?? 2.0}
-                      onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
-                        updateConfig('dailySpinMinWin', val);
-                        if ((siteConfig.dailySpinMaxWin ?? 5.0) < val) {
-                          updateConfig('dailySpinMaxWin', val);
+                      type="text"
+                      value={spinRealDraft}
+                      onChange={(e) => setSpinRealDraft(e.target.value)}
+                      placeholder="1, 2, 3, 4, 5"
+                      className="flex-1 px-3 py-2 rounded-xl border border-[#86efac] bg-white font-mono text-[11px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = spinRealDraft
+                          .split(',')
+                          .map((s) => Number(s.trim()))
+                          .filter((n) => !isNaN(n) && n >= 0)
+                          .slice(0, 6);
+                        if (parsed.length < 1) {
+                          showToast('Enter at least 1 valid real prize amount (e.g. 1, 2, 3, 4, 5).');
+                          return;
                         }
+                        updateConfig('dailySpinRealPrizes', parsed);
+                        updateConfig('dailySpinMinWin', Math.min(...parsed));
+                        updateConfig('dailySpinMaxWin', Math.max(...parsed));
+                        setSpinRealDraft(parsed.join(', '));
+                        showToast(`Saved real winnable prizes: ${parsed.map((n) => `RM ${n}`).join(', ')}`);
                       }}
-                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
-                    />
+                      className="px-3 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white font-extrabold shrink-0 transition"
+                    >
+                      Save Real
+                    </button>
                   </div>
-                  <div>
-                    <label className="font-bold text-[#3f5949] block mb-1">Max Win (RM)</label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min={0}
-                      value={siteConfig.dailySpinMaxWin ?? 5.0}
-                      onChange={(e) => {
-                        const val = Math.max(siteConfig.dailySpinMinWin ?? 0, Number(e.target.value) || 0);
-                        updateConfig('dailySpinMaxWin', val);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
-                    />
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {(siteConfig.dailySpinRealPrizes || [1, 2, 3, 4, 5]).map((n, i) => (
+                      <span
+                        key={`admin-real-${i}`}
+                        className="px-2 py-0.5 rounded-md bg-[#dcfce7] border border-[#4ade80] text-[#14532d] text-[10px] font-black tabular-nums"
+                      >
+                        RM {n}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
-                <div>
-                  <label className="font-bold text-[#3f5949] block mb-1">
-                    Wheel Showcase Prizes (6 comma-separated RM values)
+                {/* High Showcase Display Prizes (Display Only — never won) */}
+                <div className="bg-white border border-[#fde68a] rounded-xl p-2.5 space-y-1.5">
+                  <label className="font-extrabold text-[#92400e] block">
+                    High Showcase Prizes (Display Only — never landed on)
                   </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={spinDisplayDraft}
                       onChange={(e) => setSpinDisplayDraft(e.target.value)}
-                      placeholder="200, 300, 500, 800, 1000, 1200"
+                      placeholder="200, 500, 800, 1000, 1200"
                       className="flex-1 px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-mono text-[11px] font-bold"
                     />
                     <button
@@ -1046,23 +1122,67 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         const parsed = spinDisplayDraft
                           .split(',')
                           .map((s) => Number(s.trim()))
-                          .filter((n) => !isNaN(n) && n >= 0);
-                        if (parsed.length !== 6) {
-                          showToast('Please enter exactly 6 valid numbers separated by commas.');
+                          .filter((n) => !isNaN(n) && n >= 0)
+                          .slice(0, 6);
+                        if (parsed.length < 1) {
+                          showToast('Enter at least 1 showcase prize value (e.g. 200, 500, 800, 1000, 1200).');
                           return;
                         }
                         updateConfig('dailySpinDisplayPrizes', parsed);
                         setSpinDisplayDraft(parsed.join(', '));
-                        showToast(`Updated wheel display slices: ${parsed.join(', ')}`);
+                        showToast(`Saved showcase display slices: ${parsed.map((n) => `RM ${n}`).join(', ')}`);
                       }}
                       className="px-3 py-2 rounded-xl bg-[#d97706] hover:bg-[#b45309] text-white font-extrabold shrink-0 transition"
                     >
-                      Save Slices
+                      Save Show
                     </button>
                   </div>
-                  <p className="text-[10px] text-[#78350f] mt-1">
-                    Active display: {(siteConfig.dailySpinDisplayPrizes || [200, 300, 500, 800, 1000, 1200]).map((n) => `RM ${n}`).join(' · ')}
-                  </p>
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {(siteConfig.dailySpinDisplayPrizes || [200, 500, 800, 1000, 1200]).map((n, i) => (
+                      <span
+                        key={`admin-show-${i}`}
+                        className="px-2 py-0.5 rounded-md bg-[#fef3c7] border border-[#f59e0b]/60 text-[#78350f] text-[10px] font-black tabular-nums"
+                      >
+                        RM {n}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Spin Ticket Manager for Active User */}
+                <div className="bg-[#f8fafc] border border-[#cbd5e1] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10.5px] font-extrabold text-[#132a1c] block">
+                      Active User ({activeSessionUserId}) Spin Tickets
+                    </span>
+                    <span className="text-[10px] text-[#4b6355] font-bold tabular-nums">
+                      Available: <strong className="text-[#15803d]">{activeSpinCredits}</strong> · Used:{' '}
+                      <strong>{activeTotalSpinsUsed}</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onAdminAdjustSpinCredits(activeSessionUserId, 'add1')}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-[10.5px] font-extrabold transition"
+                    >
+                      +1 Spin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAdminAdjustSpinCredits(activeSessionUserId, 'add3')}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#14532d] hover:bg-[#0f3f22] text-white text-[10.5px] font-extrabold transition"
+                    >
+                      +3 Spins
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAdminAdjustSpinCredits(activeSessionUserId, 'reset')}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#fee2e2] hover:bg-[#fecaca] text-[#991b1b] text-[10.5px] font-extrabold transition"
+                    >
+                      Set 0
+                    </button>
+                  </div>
                 </div>
               </div>
 

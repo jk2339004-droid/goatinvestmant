@@ -141,6 +141,8 @@ interface PersistedAppState {
   checkedInToday: boolean;
   checkInStreak: number;
   lastSpinAt?: number | null;
+  spinCredits?: number;
+  totalSpinsUsed?: number;
   lastTaskDate: string;
   userProfile: UserProfile;
   managedUsers: ManagedUser[];
@@ -175,6 +177,8 @@ function loadInitialState(): PersistedAppState {
     checkedInToday: false,
     checkInStreak: 0,
     lastSpinAt: null,
+    spinCredits: 0,
+    totalSpinsUsed: 0,
     lastTaskDate: todayKey,
     userProfile: DEFAULT_USER_PROFILE,
     managedUsers: DEFAULT_MANAGED_USERS,
@@ -297,6 +301,14 @@ function loadInitialState(): PersistedAppState {
       })(),
       lastSpinAt:
         typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null,
+      spinCredits:
+        typeof parsed.spinCredits === 'number' && !isNaN(parsed.spinCredits) && parsed.spinCredits >= 0
+          ? Math.floor(parsed.spinCredits)
+          : 0,
+      totalSpinsUsed:
+        typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
+          ? Math.floor(parsed.totalSpinsUsed)
+          : 0,
       lastTaskDate: todayKey,
       userProfile: {
         ...DEFAULT_USER_PROFILE,
@@ -383,6 +395,8 @@ export default function App() {
   const [checkedInToday, setCheckedInToday] = useState<boolean>(initialState.checkedInToday);
   const [checkInStreak, setCheckInStreak] = useState<number>(initialState.checkInStreak);
   const [lastSpinAt, setLastSpinAt] = useState<number | null>(initialState.lastSpinAt ?? null);
+  const [spinCredits, setSpinCredits] = useState<number>(initialState.spinCredits ?? 0);
+  const [totalSpinsUsed, setTotalSpinsUsed] = useState<number>(initialState.totalSpinsUsed ?? 0);
   const [lastLuckBonus, setLastLuckBonus] = useState<number | null>(null);
   const [lastTaskDate, setLastTaskDate] = useState<string>(initialState.lastTaskDate);
 
@@ -509,6 +523,8 @@ export default function App() {
         checkedInToday,
         checkInStreak,
         lastSpinAt,
+        spinCredits,
+        totalSpinsUsed,
         lastTaskDate,
         userProfile,
         managedUsers,
@@ -544,6 +560,8 @@ export default function App() {
     checkedInToday,
     checkInStreak,
     lastSpinAt,
+    spinCredits,
+    totalSpinsUsed,
     lastTaskDate,
     userProfile,
     managedUsers,
@@ -571,7 +589,9 @@ export default function App() {
             loginPassword: userProfile.loginPassword,
             fundPassword: userProfile.fundPassword,
             avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
-            boundAccounts: userProfile.boundAccounts
+            boundAccounts: userProfile.boundAccounts,
+            spinCredits,
+            totalSpinsUsed
           },
           ...prev
         ];
@@ -589,7 +609,9 @@ export default function App() {
           u.loginPassword === userProfile.loginPassword &&
           u.fundPassword === userProfile.fundPassword &&
           u.avatarLogo === (userProfile.avatarLogo || LOGOS.darkGreenGold) &&
-          (u.boundAccounts?.length || 0) === userProfile.boundAccounts.length
+          (u.boundAccounts?.length || 0) === userProfile.boundAccounts.length &&
+          (u.spinCredits ?? 0) === spinCredits &&
+          (u.totalSpinsUsed ?? 0) === totalSpinsUsed
         ) {
           return u;
         }
@@ -605,7 +627,9 @@ export default function App() {
           loginPassword: userProfile.loginPassword,
           fundPassword: userProfile.fundPassword,
           avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
-          boundAccounts: userProfile.boundAccounts
+          boundAccounts: userProfile.boundAccounts,
+          spinCredits,
+          totalSpinsUsed
         };
       });
       return changed ? next : prev;
@@ -622,7 +646,9 @@ export default function App() {
     userProfile.boundAccounts,
     walletBalance,
     totalEarnings,
-    activePlanId
+    activePlanId,
+    spinCredits,
+    totalSpinsUsed
   ]);
 
   // Cross-tab real-time sync for Live Support Chat & Admin actions
@@ -1197,21 +1223,31 @@ export default function App() {
 
   const handleDailyCheckIn = (prizeAmount?: number) => {
     if (siteConfig.dailySpinEnabled === false) {
-      showToast('Daily Bonus Spin is currently paused by Admin.');
+      showToast('VIP Bonus Spin is currently paused by Admin.');
       return;
     }
+    const spinMode = siteConfig.dailySpinMode || 'per_plan';
     const vipOnly = siteConfig.dailySpinVipOnly !== false;
     const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
-    if (vipOnly && !isVipMember) {
+    if (vipOnly && !isVipMember && spinCredits <= 0) {
       showToast(
-        'VIP Only! Purchase a paid plan (R1–R9) to unlock the 24-Hour Bonus Spin. Free plan cannot spin.'
+        'VIP Only! Buy a paid plan (R1–R9) to unlock Bonus Spin. Free plan cannot spin.'
       );
       return;
     }
+
+    const now = Date.now();
     const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
     const cooldownMs = cooldownHours * 60 * 60 * 1000;
-    const now = Date.now();
-    if (lastSpinAt !== null && now - lastSpinAt < cooldownMs) {
+
+    if (spinMode === 'per_plan') {
+      if (spinCredits <= 0) {
+        showToast(
+          'No spin ticket left! Buy or upgrade a plan to earn another VIP Bonus Spin.'
+        );
+        return;
+      }
+    } else if (lastSpinAt !== null && now - lastSpinAt < cooldownMs) {
       const remSec = Math.ceil((lastSpinAt + cooldownMs - now) / 1000);
       const hrs = Math.floor(remSec / 3600);
       const mins = Math.floor((remSec % 3600) / 60);
@@ -1220,17 +1256,30 @@ export default function App() {
       );
       return;
     }
-    const minWin = Math.max(0, Number(siteConfig.dailySpinMinWin ?? 2.0) || 0);
-    const maxWin = Math.max(minWin, Number(siteConfig.dailySpinMaxWin ?? 5.0) || minWin);
-    const rawBonus =
-      typeof prizeAmount === 'number' && !isNaN(prizeAmount) && prizeAmount > 0
+
+    const realPrizes =
+      Array.isArray(siteConfig.dailySpinRealPrizes) &&
+      siteConfig.dailySpinRealPrizes.length > 0 &&
+      siteConfig.dailySpinRealPrizes.every((n) => typeof n === 'number' && !isNaN(n) && n >= 0)
+        ? siteConfig.dailySpinRealPrizes
+        : [1, 2, 3, 4, 5];
+
+    // Strictly validate reward against the configured real winnable prize list (never showcase prizes)
+    const requestedVal =
+      typeof prizeAmount === 'number' && !isNaN(prizeAmount) && prizeAmount >= 0
         ? prizeAmount
-        : Math.random() * (maxWin - minWin) + minWin;
-    const bonus = Number(Math.min(maxWin, Math.max(minWin, rawBonus)).toFixed(2));
-    const cycleDay = (checkInStreak % 30) + 1;
+        : realPrizes[Math.floor(Math.random() * realPrizes.length)];
+    const matchedPrize = realPrizes.find((p) => Math.abs(p - requestedVal) < 0.01);
+    const bonus = Number((matchedPrize ?? realPrizes[0] ?? 1).toFixed(2));
+
+    const spinNumber = totalSpinsUsed + 1;
     setLastSpinAt(now);
     setCheckedInToday(true);
     setCheckInStreak((s) => s + 1);
+    setTotalSpinsUsed((c) => c + 1);
+    if (spinMode === 'per_plan') {
+      setSpinCredits((c) => Math.max(0, c - 1));
+    }
     setLastLuckBonus(bonus);
     setWalletBalance((prev) => Number((prev + bonus).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
@@ -1239,13 +1288,20 @@ export default function App() {
         id: String(now),
         type: 'Task Reward',
         amount: bonus,
-        method: `VIP Daily Spin · Day ${cycleDay}/30 Bonus`,
+        method:
+          spinMode === 'per_plan'
+            ? `VIP Plan Bonus Spin #${spinNumber}`
+            : `VIP Daily Spin · #${spinNumber}`,
         date: 'Just now',
         status: 'Approved'
       },
       ...prev
     ]);
-    showToast(`VIP Day ${cycleDay}/30 Spin! +RM ${bonus.toFixed(2)} credited. Next spin in ${cooldownHours}h.`);
+    showToast(
+      spinMode === 'per_plan'
+        ? `VIP Spin Won RM ${bonus.toFixed(2)}! Remaining spins: ${Math.max(0, spinCredits - 1)}.`
+        : `VIP Spin Won RM ${bonus.toFixed(2)}! Next spin in ${cooldownHours}h.`
+    );
   };
 
   const computeOldPlanCloseReturn = (oldPlan: InvestmentTier, unclaimedProfitToday: number) => {
@@ -1306,6 +1362,14 @@ export default function App() {
     setTodayTaskIncome(0);
     setEarningsClaimedToday(false);
 
+    const spinsAwarded =
+      tier.minAmount > 0 && siteConfig.dailySpinEnabled !== false
+        ? Math.max(0, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 0))
+        : 0;
+    if (spinsAwarded > 0) {
+      setSpinCredits((prev) => prev + spinsAwarded);
+    }
+
     const newTxList: WalletTransaction[] = [
       {
         id: `INV-${Date.now()}`,
@@ -1355,19 +1419,21 @@ export default function App() {
     setTransactions((prev) => [...newTxList, ...prev]);
     setActiveModal(null);
 
+    const spinMsg =
+      spinsAwarded > 0 ? ` +${spinsAwarded} VIP Spin ticket${spinsAwarded > 1 ? 's' : ''} unlocked!` : '';
     if (isSwitchingPlan && oldPlan && closeReturnAmount > 0) {
       if (isAutoReturn) {
         showToast(
-          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus auto-credited & ${tier.name} activated.`
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus auto-credited & ${tier.name} activated.${spinMsg}`
         );
       } else {
         showToast(
-          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus sent to Admin. ${tier.name} is now active.`
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus sent to Admin. ${tier.name} is now active.${spinMsg}`
         );
       }
     } else {
       showToast(
-        `${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.`
+        `${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.${spinMsg}`
       );
     }
   };
@@ -2130,6 +2196,8 @@ export default function App() {
     setTotalEarnings(target.totalEarnings);
     setActivePlanId(target.activePlanId);
     setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
+    setSpinCredits(target.spinCredits ?? 0);
+    setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     showToast(`Switched user preview to ${target.fullName} (${target.id}).`);
   };
 
@@ -2142,10 +2210,41 @@ export default function App() {
       if (target && livestockValue === 0) {
         setLivestockValue(target.minAmount);
       }
-      showToast(`Assigned ${target?.name || 'plan'} (${target?.maxRounds || 0} tasks/day) to user.`);
+      const bonusSpins =
+        target && target.minAmount > 0 && siteConfig.dailySpinEnabled !== false
+          ? Math.max(0, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 0))
+          : 0;
+      if (bonusSpins > 0) {
+        setSpinCredits((prev) => prev + bonusSpins);
+      }
+      showToast(
+        `Assigned ${target?.name || 'plan'} (${target?.maxRounds || 0} tasks/day) to user${bonusSpins > 0 ? ` +${bonusSpins} VIP spin!` : '.'}`
+      );
     } else {
       showToast('Revoked user active plan.');
     }
+  };
+
+  const handleAdminAdjustSpinCredits = (userId: string, mode: 'add1' | 'add3' | 'reset') => {
+    if (userId === userProfile.memberId) {
+      setSpinCredits((prev) => {
+        const next = mode === 'reset' ? 0 : prev + (mode === 'add3' ? 3 : 1);
+        return Math.max(0, next);
+      });
+    }
+    setManagedUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        const curr = u.spinCredits ?? 0;
+        const next = mode === 'reset' ? 0 : curr + (mode === 'add3' ? 3 : 1);
+        return { ...u, spinCredits: Math.max(0, next) };
+      })
+    );
+    showToast(
+      mode === 'reset'
+        ? `Reset spin tickets to 0 for ${userId}.`
+        : `Granted +${mode === 'add3' ? 3 : 1} VIP spin ticket(s) to ${userId}.`
+    );
   };
 
   const handleAdminResetUserToZero = () => {
@@ -2162,6 +2261,8 @@ export default function App() {
     setEarningsClaimedToday(false);
     setCheckedInToday(false);
     setLastSpinAt(null);
+    setSpinCredits(0);
+    setTotalSpinsUsed(0);
     setCheckInStreak(0);
     setRanchTasks(DEFAULT_RANCH_TASKS);
     showToast('User account reset to RM 0.00 (No Deposit / Locked).');
@@ -2176,7 +2277,7 @@ export default function App() {
     setRanchTasks((prev) =>
       prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
     );
-    showToast('Reset daily feeding rounds, Working Hall tasks & 24h spin cooldown.');
+    showToast('Reset daily feeding rounds, Working Hall tasks & spin cooldown.');
   };
 
   const handleRedeemCashCode = (rawCode: string) => {
@@ -2725,6 +2826,8 @@ export default function App() {
     setTotalEarnings(target.totalEarnings);
     setActivePlanId(target.activePlanId);
     setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
+    setSpinCredits(target.spinCredits ?? 0);
+    setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     setIsAuthenticated(true);
     setScreen('home');
   };
@@ -2980,6 +3083,9 @@ export default function App() {
           onAdminAssignPlan={handleAdminAssignPlan}
           onAdminResetUserToZero={handleAdminResetUserToZero}
           onAdminResetDailyProgress={handleAdminResetDailyProgress}
+          onAdminAdjustSpinCredits={handleAdminAdjustSpinCredits}
+          activeSpinCredits={spinCredits}
+          activeTotalSpinsUsed={totalSpinsUsed}
           onResetAllDefaults={handleResetAllDefaults}
           userProfile={userProfile}
           managedUsers={managedUsers}
@@ -6406,6 +6512,8 @@ export default function App() {
           checkedInToday={checkedInToday}
           checkInStreak={checkInStreak}
           lastSpinAt={lastSpinAt}
+          spinCredits={spinCredits}
+          totalSpinsUsed={totalSpinsUsed}
           lastLuckBonus={lastLuckBonus}
           onSpinDailyLuck={handleDailyCheckIn}
           onSelectTierAction={(tier) => activateOrAutoBuyTier(tier)}
