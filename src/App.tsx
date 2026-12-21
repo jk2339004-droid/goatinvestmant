@@ -118,7 +118,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 8;
+const TIER_ART_VERSION = 9;
 
 function getTodayDateKey(): string {
   const now = new Date();
@@ -245,7 +245,12 @@ function loadInitialState(): PersistedAppState {
             minWithdraw: DEFAULT_SITE_CONFIG.minWithdraw,
             requireDepositApproval: DEFAULT_SITE_CONFIG.requireDepositApproval,
             paymentNoticeText: DEFAULT_SITE_CONFIG.paymentNoticeText,
-            withdrawalInstructions: DEFAULT_SITE_CONFIG.withdrawalInstructions
+            withdrawalInstructions: DEFAULT_SITE_CONFIG.withdrawalInstructions,
+            dailySpinEnabled: true,
+            dailySpinVipOnly: true,
+            dailySpinMode: 'per_plan' as const,
+            dailySpinAllowDailyMode: false,
+            spinsPerPlanPurchase: 1
           }
         : {})
     };
@@ -1287,12 +1292,18 @@ export default function App() {
       showToast('VIP Bonus Spin is currently paused by Admin.');
       return;
     }
-    const spinMode = siteConfig.dailySpinMode || 'per_plan';
+    const allowDailyMode = siteConfig.dailySpinAllowDailyMode === true;
+    const spinMode =
+      siteConfig.dailySpinMode === 'daily_vip' && allowDailyMode ? 'daily_vip' : 'per_plan';
     const vipOnly = siteConfig.dailySpinVipOnly !== false;
     const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
-    if (vipOnly && !isVipMember && spinCredits <= 0) {
+    if (siteConfig.dailySpinMode === 'daily_vip' && !allowDailyMode) {
+      showToast('Daily Spin is currently closed by Admin. Only Paid Plan Spin (1 per plan) is active.');
+      return;
+    }
+    if (vipOnly && !isVipMember) {
       showToast(
-        'VIP Only! Buy a paid plan (R1–R9) to unlock Bonus Spin. Free plan cannot spin.'
+        'Premium Users Only! Buy a paid plan (R1–R3) to unlock Bonus Spin. Free plan cannot spin.'
       );
       return;
     }
@@ -1304,7 +1315,7 @@ export default function App() {
     if (spinMode === 'per_plan') {
       if (spinCredits <= 0) {
         showToast(
-          'No spin ticket left! Buy or upgrade a plan to earn another VIP Bonus Spin.'
+          'No spin ticket left! Buy another paid plan to unlock 1 new VIP Bonus Spin.'
         );
         return;
       }
@@ -1379,6 +1390,10 @@ export default function App() {
   };
 
   const activateOrAutoBuyTier = (tier: InvestmentTier) => {
+    if (tier.locked) {
+      showToast(`${tier.name} is currently locked for future release. Admin can unlock it anytime.`);
+      return;
+    }
     if (walletBalance < tier.minAmount) {
       setSelectedTierId(tier.id);
       setActiveModal('planDetails');
@@ -1505,6 +1520,11 @@ export default function App() {
       setActiveModal('planDetails');
       return;
     }
+    if (tier.locked) {
+      showToast(`${tier.name} is locked right now (coming soon).`);
+      setActiveModal('planDetails');
+      return;
+    }
     const currentlyActivePlan = activePlanId ? tiers.find((t) => t.id === activePlanId) || null : null;
     const isSwitchingPaidPlan = Boolean(currentlyActivePlan && currentlyActivePlan.minAmount > 0);
     // If switching from an active paid plan, show Plan Details with Old Plan Close Return summary first
@@ -1517,6 +1537,10 @@ export default function App() {
 
   const handleConfirmInvestment = () => {
     if (!selectedTier) return;
+    if (selectedTier.locked) {
+      showToast(`${selectedTier.name} is currently locked for future release.`);
+      return;
+    }
     if (walletBalance < selectedTier.minAmount) {
       showToast(`Insufficient wallet balance! Need RM ${selectedTier.minAmount.toLocaleString()}.`);
       return;
@@ -4541,7 +4565,8 @@ export default function App() {
                   {visibleTiers.map((tier, idx) => {
                     const isSelected = selectedTier?.id === tier.id;
                     const isActive = activePlanId === tier.id;
-                    const canAfford = walletBalance >= tier.minAmount && tier.minAmount > 0;
+                    const isLocked = Boolean(tier.locked) && !isActive;
+                    const canAfford = !isLocked && walletBalance >= tier.minAmount && tier.minAmount > 0;
                     const dailyIncome = Number((tier.maxRounds * tier.taskReward).toFixed(2));
                     const monthlyIncome = Number((dailyIncome * 30).toFixed(0));
                     const isGoldTier =
@@ -4558,6 +4583,8 @@ export default function App() {
                         className={`relative overflow-hidden rounded-2xl border border-b-[4px] transition-all cursor-pointer ${
                           isActive
                             ? 'bg-gradient-to-br from-[#ecfdf5] via-[#dcfce7] to-[#f0fdf4] border-[#15803d] ring-2 ring-[#16a34a]/40 shadow-md'
+                            : isLocked
+                            ? 'bg-[#f8fafc] border-[#cbd5e1] opacity-85 hover:border-[#94a3b8]'
                             : isSelected
                             ? 'bg-gradient-to-br from-[#f0fdf4] to-[#ffffff] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-sm'
                             : isGoldTier
@@ -4565,7 +4592,7 @@ export default function App() {
                             : 'bg-white border-[#cde0d1] hover:border-[#86efac] shadow-2xs'
                         }`}
                       >
-                        {(isActive || tier.featured) && (
+                        {(isActive || (tier.featured && !isLocked)) && (
                           <span className="absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-shine-sweep pointer-events-none" />
                         )}
 
@@ -4574,6 +4601,8 @@ export default function App() {
                           className={`px-3.5 py-2 flex items-center justify-between gap-2 border-b ${
                             isActive
                               ? 'bg-[#14532d] text-white border-[#166534]'
+                              : isLocked
+                              ? 'bg-[#e2e8f0] text-[#334155] border-[#cbd5e1]'
                               : isGoldTier
                               ? 'bg-gradient-to-r from-[#14532d] via-[#166534] to-[#15803d] text-white border-[#eab308]/40'
                               : 'bg-[#f1f8f3] text-[#132a1c] border-[#dce6de]'
@@ -4583,7 +4612,9 @@ export default function App() {
                             {tier.levelCode && (
                               <span
                                 className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide shrink-0 ${
-                                  isActive || isGoldTier
+                                  isLocked
+                                    ? 'bg-[#475569] text-white'
+                                    : isActive || isGoldTier
                                     ? 'bg-[#facc15] text-[#451a03]'
                                     : 'bg-[#14532d] text-white'
                                 }`}
@@ -4597,9 +4628,11 @@ export default function App() {
                           </div>
 
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold whitespace-nowrap shrink-0 ${
+                            className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                               isActive
                                 ? 'bg-[#4ade80] text-[#052e16]'
+                                : isLocked
+                                ? 'bg-[#334155] text-[#f8fafc]'
                                 : tier.featured
                                 ? 'bg-[#ea580c] text-white'
                                 : isGoldTier
@@ -4607,11 +4640,18 @@ export default function App() {
                                 : 'bg-white text-[#3f5949] border border-[#cde0d1]'
                             }`}
                           >
-                            {isActive
-                              ? 'Active Plan ✓'
-                              : tier.featured
-                              ? 'Popular Pick'
-                              : `${tier.durationDays}d Contract`}
+                            {isActive ? (
+                              'Active Plan ✓'
+                            ) : isLocked ? (
+                              <>
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>Locked</span>
+                              </>
+                            ) : tier.featured ? (
+                              'Popular Pick'
+                            ) : (
+                              `${tier.durationDays}d Contract`
+                            )}
                           </span>
                         </div>
 
@@ -4620,10 +4660,12 @@ export default function App() {
                           {/* Animated Floating Plan Package Logo */}
                           <div className="relative shrink-0">
                             <div
-                              className={`w-[72px] h-[72px] rounded-2xl p-[3px] animate-plan-halo ${
-                                isActive || isGoldTier
-                                  ? 'bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
-                                  : 'bg-gradient-to-br from-[#86efac] to-[#16a34a]'
+                              className={`w-[72px] h-[72px] rounded-2xl p-[3px] ${
+                                isLocked
+                                  ? 'bg-[#cbd5e1]'
+                                  : isActive || isGoldTier
+                                  ? 'animate-plan-halo bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
+                                  : 'animate-plan-halo bg-gradient-to-br from-[#86efac] to-[#16a34a]'
                               }`}
                               style={{ animationDelay: `${(idx % 5) * 0.28}s` }}
                             >
@@ -4632,9 +4674,16 @@ export default function App() {
                                   src={tier.logoSrc}
                                   alt={tier.name}
                                   referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover animate-plan-logo-motion"
+                                  className={`w-full h-full object-cover ${
+                                    isLocked ? 'grayscale opacity-60' : 'animate-plan-logo-motion'
+                                  }`}
                                   style={{ animationDelay: `${(idx % 6) * 0.24}s` }}
                                 />
+                                {isLocked && (
+                                  <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
+                                    <Lock className="w-5 h-5 text-white drop-shadow" />
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-md bg-[#14532d] text-[#fef08a] text-[9px] font-black border border-[#facc15]/60 whitespace-nowrap shadow-2xs tabular-nums">
@@ -4647,10 +4696,18 @@ export default function App() {
                               <p className="text-[11px] font-semibold text-[#4b6355] truncate">
                                 {tier.stockLabel}
                               </p>
-                              <span className="text-[9.5px] font-extrabold text-[#15803d] bg-[#dcfce7] px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 tabular-nums">
-                                {tier.minAmount > 0
+                              <span
+                                className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 tabular-nums ${
+                                  isLocked
+                                    ? 'text-[#475569] bg-[#e2e8f0]'
+                                    : 'text-[#15803d] bg-[#dcfce7]'
+                                }`}
+                              >
+                                {isLocked
+                                  ? 'Coming Soon'
+                                  : tier.minAmount > 0
                                   ? `${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% / day`
-                                  : 'Free Trial'}
+                                  : `${tier.durationDays}d Free`}
                               </span>
                             </div>
 
@@ -4684,10 +4741,12 @@ export default function App() {
                               <div className="flex flex-col items-center justify-center">
                                 <span className="text-[#b45309] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
                                   <BarChart2 className="w-3 h-3 text-[#d97706] shrink-0" />
-                                  <span>30-Day</span>
+                                  <span>{tier.minAmount === 0 ? 'Validity' : '30-Day'}</span>
                                 </span>
                                 <strong className="text-[#b45309] font-extrabold mt-0.5 text-[11.5px]">
-                                  {tier.minAmount === 0 ? '7d Trial' : `RM ${monthlyIncome.toLocaleString()}`}
+                                  {tier.minAmount === 0
+                                    ? `${tier.durationDays}d Trial`
+                                    : `RM ${monthlyIncome.toLocaleString()}`}
                                 </strong>
                                 <span className="text-[8.5px] text-[#64796c] font-semibold">
                                   {tier.minAmount === 0 ? 'Free Period' : 'Monthly Est.'}
@@ -4703,21 +4762,30 @@ export default function App() {
                                 </span>
                               </span>
                               <span
-                                className={`px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 ${
+                                className={`px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                                   isActive
                                     ? 'bg-[#14532d] text-[#fef08a]'
+                                    : isLocked
+                                    ? 'bg-[#e2e8f0] text-[#475569] border border-[#cbd5e1]'
                                     : canAfford
                                     ? 'bg-[#16a34a] text-white shadow-2xs'
                                     : 'bg-[#edf6ef] text-[#14532d] border border-[#cde0d1]'
                                 }`}
                               >
-                                {isActive
-                                  ? 'Running ✓'
-                                  : canAfford
-                                  ? 'Buy & Activate →'
-                                  : tier.minAmount === 0
-                                  ? 'Start Free →'
-                                  : 'Plan Details →'}
+                                {isActive ? (
+                                  'Running ✓'
+                                ) : isLocked ? (
+                                  <>
+                                    <Lock className="w-3 h-3" />
+                                    <span>Locked · Soon</span>
+                                  </>
+                                ) : canAfford ? (
+                                  'Buy & Activate →'
+                                ) : tier.minAmount === 0 ? (
+                                  `Start ${tier.durationDays}d Free →`
+                                ) : (
+                                  'Plan Details →'
+                                )}
                               </span>
                             </div>
                           </div>
@@ -7247,6 +7315,16 @@ export default function App() {
                   >
                     Active Plan ✓ · Go to Daily Tasks
                   </button>
+                ) : selectedTier.locked ? (
+                  <div className="rounded-xl border border-[#cbd5e1] bg-[#f1f5f9] p-3 text-center space-y-1">
+                    <div className="inline-flex items-center justify-center gap-1.5 text-xs font-extrabold text-[#334155]">
+                      <Lock className="w-4 h-4" />
+                      <span>Locked · Coming Soon</span>
+                    </div>
+                    <p className="text-[11px] text-[#475569]">
+                      This plan is locked for future release. Currently Free (1-day), R1, R2 &amp; R3 are open.
+                    </p>
+                  </div>
                 ) : !hasEnoughBalance ? (
                   <div className="space-y-2">
                     <p className="text-[11px] text-center text-[#5c7264] font-semibold">

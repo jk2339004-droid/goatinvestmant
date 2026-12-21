@@ -130,6 +130,7 @@ export interface SiteConfig {
   dailySpinEnabled?: boolean;
   dailySpinVipOnly?: boolean;
   dailySpinMode?: 'per_plan' | 'daily_vip';
+  dailySpinAllowDailyMode?: boolean;
   spinsPerPlanPurchase?: number;
   dailySpinCooldownHours?: number;
   dailySpinMinWin?: number;
@@ -161,6 +162,7 @@ export interface InvestmentTier {
   closeReturnBonus?: number;
   featured?: boolean;
   enabled: boolean;
+  locked?: boolean;
   logoSrc: string;
 }
 
@@ -480,6 +482,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   dailySpinEnabled: true,
   dailySpinVipOnly: true,
   dailySpinMode: 'per_plan',
+  dailySpinAllowDailyMode: false,
   spinsPerPlanPurchase: 1,
   dailySpinCooldownHours: 24,
   dailySpinMinWin: 1.0,
@@ -501,16 +504,17 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     levelCode: 'Intern',
     category: 'dairy',
     name: 'Intern · Starter Goat Care',
-    subtitle: 'Free Trial Internship • 5 Daily Tasks',
+    subtitle: 'Free 1-Day Trial • 5 Daily Tasks',
     dailyRate: 0,
     minAmount: 0,
-    durationDays: 7,
+    durationDays: 1,
     maxRounds: 5,
     taskReward: 1.0,
     stockLabel: '3 Goats (Starter Training Paddock)',
-    bonus: 'RM 5.00 / Day',
+    bonus: 'RM 5.00 / Day (1-Day Free)',
     featured: false,
     enabled: true,
+    locked: false,
     logoSrc: LOGOS.goatFarmWide,
   },
   {
@@ -528,6 +532,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 150 • 365d: RM 1,825',
     featured: false,
     enabled: true,
+    locked: false,
     logoSrc: LOGOS.goatFarmWide,
   },
   {
@@ -545,6 +550,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 450 • 365d: RM 5,475',
     featured: true,
     enabled: true,
+    locked: false,
     logoSrc: LOGOS.rgfSilhouettes,
   },
   {
@@ -562,6 +568,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 1,350 • 365d: RM 16,425',
     featured: false,
     enabled: true,
+    locked: false,
     logoSrc: LOGOS.goldLaurelBadge,
   },
   {
@@ -579,6 +586,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 4,800 • 365d: RM 58,400',
     featured: true,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.emeraldMeadowCrest,
   },
   {
@@ -596,6 +604,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 14,400 • 365d: RM 175,200',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.royalCrownCrest,
   },
   {
@@ -613,6 +622,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 36,000 • 365d: RM 438,000',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.brightCrownCrest,
   },
   {
@@ -630,6 +640,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 75,000 • 365d: RM 912,500',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.rubyRoyalCrest,
   },
   {
@@ -647,6 +658,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 156,000 • 365d: RM 1,898,000',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.emeraldCrown,
   },
   {
@@ -664,6 +676,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '30d: RM 324,000 • 365d: RM 3,942,000',
     featured: true,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.darkGreenGold,
   },
   {
@@ -680,6 +693,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     stockLabel: '10 Goats (Boer Kid Batch)',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.sunsetBarnCrest,
   },
   {
@@ -697,6 +711,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     bonus: '+1.5% Flock Bonus',
     featured: true,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.emeraldMeadowCrest,
   },
   {
@@ -713,6 +728,7 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     stockLabel: '55 Goats (Pedigree Breeding Reserve)',
     featured: false,
     enabled: true,
+    locked: true,
     logoSrc: LOGOS.royalCrownCrest,
   },
 ];

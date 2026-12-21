@@ -154,7 +154,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   const spinEnabled = siteConfig.dailySpinEnabled !== false;
   const vipOnly = siteConfig.dailySpinVipOnly !== false;
-  const spinMode = siteConfig.dailySpinMode || 'per_plan';
+  const allowDailyMode = siteConfig.dailySpinAllowDailyMode === true;
+  const spinMode =
+    siteConfig.dailySpinMode === 'daily_vip' && allowDailyMode ? 'daily_vip' : 'per_plan';
   const spinsPerPlan = Math.max(1, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 1));
   const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
   const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
@@ -366,7 +368,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   if (!isOpen) return null;
 
-  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember || spinCredits > 0);
+  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember);
   const canSpinRightNow = canTryLuckNow && !isSpinCoolingDown && !noCreditsLeft && !isSpinning;
 
   const handleTryYourLuck = () => {
@@ -374,8 +376,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       onShowToast('VIP Bonus Spin is currently paused by Admin.');
       return;
     }
-    if (vipOnly && !isVipMember && spinCredits <= 0) {
-      onShowToast('VIP Only! Buy a paid plan (R1–R9) to unlock Bonus Spin.');
+    if (vipOnly && !isVipMember) {
+      onShowToast('Premium Users Only! Buy a paid plan (R1–R3) to unlock Bonus Spin.');
       return;
     }
     if (spinMode === 'per_plan' && spinCredits <= 0) {
@@ -1871,40 +1873,30 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       );
                     })}
 
-                    {/* Center 3D Hub Cap */}
+                    {/* Center 3D Hub Cap Backing (rotates invisibly; upright label overlaid below) */}
                     <circle cx="120" cy="120" r="29" fill="#042111" stroke="#facc15" strokeWidth="4" />
                     <circle cx="120" cy="120" r="22" fill="#14532d" stroke="#fde047" strokeWidth="1.5" />
-                    <text
-                      x="120"
-                      y="117"
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight="900"
-                      fill="#fef08a"
-                    >
-                      {isSpinning ? '···' : canSpinRightNow ? 'SPIN' : 'VIP'}
-                    </text>
-                    <text
-                      x="120"
-                      y="129"
-                      textAnchor="middle"
-                      fontSize="7"
-                      fontWeight="800"
-                      fill="#bbf7d0"
-                    >
-                      {spinMode === 'per_plan' ? `${spinCredits} LEFT` : 'LUCKY'}
-                    </text>
                   </svg>
 
-                  {/* Transparent Center Click Target when ready */}
-                  {canSpinRightNow && (
-                    <button
-                      type="button"
-                      onClick={handleTryYourLuck}
-                      aria-label="Spin the wheel now"
-                      className="absolute w-16 h-16 rounded-full z-20 cursor-pointer"
-                    />
-                  )}
+                  {/* Non-rotating Upright Center Hub Button */}
+                  <button
+                    type="button"
+                    disabled={!canSpinRightNow}
+                    onClick={handleTryYourLuck}
+                    aria-label={canSpinRightNow ? 'Spin the wheel now' : 'VIP spin locked'}
+                    className={`absolute w-[54px] h-[54px] rounded-full z-20 flex flex-col items-center justify-center border-2 border-[#fde047] bg-[#14532d] shadow-inner transition ${
+                      canSpinRightNow
+                        ? 'cursor-pointer hover:bg-[#166534] active:scale-95'
+                        : 'cursor-default'
+                    }`}
+                  >
+                    <span className="text-[11px] font-black text-[#fef08a] leading-none">
+                      {isSpinning ? '···' : canSpinRightNow ? 'SPIN' : 'VIP'}
+                    </span>
+                    <span className="text-[7.5px] font-extrabold text-[#bbf7d0] leading-none mt-1">
+                      {spinMode === 'per_plan' ? `${spinCredits} LEFT` : 'DAILY'}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Winning Result Banner (Highlights Exact Real Amount Won) */}
@@ -1984,8 +1976,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#facc15]" />
                     <span>
                       {!canTryLuckNow
-                        ? `VIP Members Only: Buy any paid plan (R1–R9) to unlock +${spinsPerPlan} Bonus Spin ticket.`
-                        : `You have 0 spins left! Every paid plan purchase unlocks +${spinsPerPlan} new VIP spin ticket.`}
+                        ? `Premium Users Only: Buy an unlocked paid plan (R1–R3) to unlock +${spinsPerPlan} Bonus Spin ticket.`
+                        : `You have 0 spins left! Every paid plan purchase unlocks +${spinsPerPlan} new Premium spin ticket.`}
                     </span>
                   </div>
                   <button
