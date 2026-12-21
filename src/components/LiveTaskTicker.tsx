@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ChevronRight, Sparkles, X, ArrowRight } from 'lucide-react';
 import { SiteConfig, WorkRecord, ManagedUser } from '../types/rgf';
+import { AppLang, LANG_TEXT } from '../utils/i18n';
 
 interface TickerEntry {
   id: string;
@@ -77,6 +78,7 @@ interface LiveTaskTickerProps {
   managedUsers: ManagedUser[];
   isDarkTheme?: boolean;
   onOpenTasks: () => void;
+  lang?: AppLang;
 }
 
 const maskMemberId = (id: string) => {
@@ -90,8 +92,10 @@ export const LiveTaskTicker: React.FC<LiveTaskTickerProps> = ({
   workRecords,
   managedUsers,
   isDarkTheme = false,
-  onOpenTasks
+  onOpenTasks,
+  lang = 'en'
 }) => {
+  const t = LANG_TEXT[lang];
   const [activeIndex, setActiveIndex] = useState(0);
   const [showAllModal, setShowAllModal] = useState(false);
 
@@ -214,7 +218,7 @@ export const LiveTaskTicker: React.FC<LiveTaskTickerProps> = ({
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-extrabold leading-tight truncate">
-                    Live Completed Tasks Feed
+                    {t.liveTasksFeed}
                   </h3>
                   <p
                     className={`text-[10.5px] truncate mt-0.5 ${
@@ -292,7 +296,7 @@ export const LiveTaskTicker: React.FC<LiveTaskTickerProps> = ({
               }}
               className="w-full py-2.5 rounded-xl bg-[#15803d] hover:bg-[#166534] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 transition"
             >
-              <span>Complete My Daily Tasks</span>
+              <span>{t.completeMyDailyTasks}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

@@ -12,6 +12,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { SiteConfig } from '../types/rgf';
+import { AppLang, LANG_TEXT } from '../utils/i18n';
 
 export type ThemeModeId = 'sage' | 'emerald' | 'ivory' | 'sky' | 'rose' | 'midnight';
 
@@ -128,14 +129,17 @@ interface TopCommunityNotifBarProps {
   isDarkTheme?: boolean;
   onDismiss?: () => void;
   isPreview?: boolean;
+  lang?: AppLang;
 }
 
 export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
   siteConfig,
   isDarkTheme = false,
   onDismiss,
-  isPreview = false
+  isPreview = false,
+  lang = 'en'
 }) => {
+  const t = LANG_TEXT[lang];
   const bannerEnabled = siteConfig.communityBannerEnabled ?? true;
   const waUrl = sanitizeHttpUrl(siteConfig.whatsappGroupUrl);
   const tgUrl = sanitizeHttpUrl(siteConfig.telegramGroupUrl);
@@ -146,10 +150,16 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
     return null;
   }
 
-  const title = (siteConfig.communityBannerTitle || 'Join Official RGF Community').trim();
-  const subtitle = (
-    siteConfig.communityBannerSubtitle || 'Daily updates, tips & live payout proofs'
-  ).trim();
+  const rawTitle = (siteConfig.communityBannerTitle || '').trim();
+  const rawSubtitle = (siteConfig.communityBannerSubtitle || '').trim();
+  const title =
+    !rawTitle || rawTitle === 'Join Official RGF Community'
+      ? t.joinCommunity
+      : rawTitle;
+  const subtitle =
+    !rawSubtitle || rawSubtitle === 'Daily updates, tips & live payout proofs'
+      ? t.communitySubtitle
+      : rawSubtitle;
 
   return (
     <div
@@ -206,7 +216,7 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
             className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-[10.5px] font-extrabold shadow-xs transition active:scale-[0.98]"
           >
             <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">WhatsApp Group</span>
+            <span className="truncate">{t.whatsappGroup}</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-80 shrink-0" />
           </a>
         )}
@@ -219,7 +229,7 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
             className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-[10.5px] font-extrabold shadow-xs transition active:scale-[0.98]"
           >
             <Send className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Telegram Group</span>
+            <span className="truncate">{t.telegramGroup}</span>
             <ExternalLink className="w-2.5 h-2.5 opacity-80 shrink-0" />
           </a>
         )}

@@ -70,6 +70,7 @@ import {
   ThemeModePickerModal
 } from './components/ThemeAndCommunityBars';
 import { LiveTaskTicker } from './components/LiveTaskTicker';
+import { AppLang, LANG_TEXT, LanguageToggle, getSavedLang, saveLang, tr } from './utils/i18n';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   ackServerOrderCredit,
@@ -118,7 +119,19 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 9;
+const TIER_ART_VERSION = 10;
+
+function formatValidDate(ts: number): string {
+  return new Date(ts).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
+function getPlanValidityDays(tier: InvestmentTier): number {
+  return tier.minAmount === 0 ? 1 : Math.max(1, Number(tier.durationDays) || 365);
+}
 
 function getTodayDateKey(): string {
   const now = new Date();
@@ -141,6 +154,8 @@ interface PersistedAppState {
   planUpgradeReturns: PlanUpgradeReturnRecord[];
   hasDeposited: boolean;
   activePlanId: string | null;
+  planActivatedAt?: number | null;
+  planExpiresAt?: number | null;
   walletBalance: number;
   livestockValue: number;
   totalEarnings: number;
@@ -177,6 +192,8 @@ function loadInitialState(): PersistedAppState {
     planUpgradeReturns: [],
     hasDeposited: false,
     activePlanId: null,
+    planActivatedAt: null,
+    planExpiresAt: null,
     walletBalance: 0,
     livestockValue: 0,
     totalEarnings: 0,
@@ -273,6 +290,33 @@ function loadInitialState(): PersistedAppState {
       tiers: upgradedTiers,
       ranchTasks: finalTasks,
       requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+      ...(() => {
+        const savedActiveId = parsed.activePlanId || null;
+        if (!savedActiveId) {
+          return { activePlanId: null, planActivatedAt: null, planExpiresAt: null };
+        }
+        const matchedPlan = upgradedTiers.find((t) => t.id === savedActiveId) || null;
+        const planDays = matchedPlan ? getPlanValidityDays(matchedPlan) : 365;
+        const nowMs = Date.now();
+        const activated =
+          typeof parsed.planActivatedAt === 'number' && parsed.planActivatedAt > 0
+            ? parsed.planActivatedAt
+            : nowMs;
+        const expires =
+          typeof parsed.planExpiresAt === 'number' && parsed.planExpiresAt > 0
+            ? parsed.planExpiresAt
+            : activated + planDays * 86400000;
+        // Recompute clean expiry when upgrading from older version or if free/paid plan expired
+        const recomputedExpires = needsArtRefresh ? activated + planDays * 86400000 : expires;
+        if (nowMs >= recomputedExpires) {
+          return { activePlanId: null, planActivatedAt: null, planExpiresAt: null };
+        }
+        return {
+          activePlanId: savedActiveId,
+          planActivatedAt: activated,
+          planExpiresAt: recomputedExpires
+        };
+      })(),
       supportMessages:
         Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
           ? parsed.supportMessages
@@ -366,6 +410,13 @@ export default function App() {
 
   const [screen, setScreen] = useState<ScreenView>('home');
   const [previousScreen, setPreviousScreen] = useState<ScreenView>('home');
+  const [lang, setLang] = useState<AppLang>(() => getSavedLang());
+  const t = LANG_TEXT[lang];
+
+  useEffect(() => {
+    saveLang(lang);
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   // Background Color Mode (persisted) & Top Notification Bars (session-only so × returns on reload)
   const [themeMode, setThemeMode] = useState<ThemeModeId>(() => {
@@ -448,6 +499,12 @@ export default function App() {
   // Strict User Account, Deposit & Plan State
   const [hasDeposited, setHasDeposited] = useState<boolean>(initialState.hasDeposited);
   const [activePlanId, setActivePlanId] = useState<string | null>(initialState.activePlanId);
+  const [planActivatedAt, setPlanActivatedAt] = useState<number | null>(
+    initialState.planActivatedAt ?? null
+  );
+  const [planExpiresAt, setPlanExpiresAt] = useState<number | null>(
+    initialState.planExpiresAt ?? null
+  );
   const [walletBalance, setWalletBalance] = useState<number>(initialState.walletBalance);
   const [livestockValue, setLivestockValue] = useState<number>(initialState.livestockValue);
   const [totalEarnings, setTotalEarnings] = useState<number>(initialState.totalEarnings);
@@ -578,6 +635,8 @@ export default function App() {
         planUpgradeReturns,
         hasDeposited,
         activePlanId,
+        planActivatedAt,
+        planExpiresAt,
         walletBalance,
         livestockValue,
         totalEarnings,
@@ -615,6 +674,8 @@ export default function App() {
     planUpgradeReturns,
     hasDeposited,
     activePlanId,
+    planActivatedAt,
+    planExpiresAt,
     walletBalance,
     livestockValue,
     totalEarnings,
@@ -1432,8 +1493,13 @@ export default function App() {
     setLivestockValue((prev) =>
       Number(Math.max(0, prev - (oldPlan?.minAmount || 0) + tier.minAmount).toFixed(2))
     );
+    const validDays = getPlanValidityDays(tier);
+    const activatedMs = Date.now();
+    const expiresMs = activatedMs + validDays * 86400000;
     setHasDeposited(true);
     setActivePlanId(tier.id);
+    setPlanActivatedAt(activatedMs);
+    setPlanExpiresAt(expiresMs);
     setFeedingRoundsDone(0);
     setTodayTaskIncome(0);
     setEarningsClaimedToday(false);
@@ -1497,19 +1563,20 @@ export default function App() {
 
     const spinMsg =
       spinsAwarded > 0 ? ` +${spinsAwarded} VIP Spin ticket${spinsAwarded > 1 ? 's' : ''} unlocked!` : '';
+    const validMsg = ` Valid until ${formatValidDate(expiresMs)} (${validDays} ${validDays === 1 ? 'day' : 'days'}).`;
     if (isSwitchingPlan && oldPlan && closeReturnAmount > 0) {
       if (isAutoReturn) {
         showToast(
-          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus auto-credited & ${tier.name} activated.${spinMsg}`
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus auto-credited & ${tier.name} activated.${validMsg}${spinMsg}`
         );
       } else {
         showToast(
-          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus sent to Admin. ${tier.name} is now active.${spinMsg}`
+          `${oldPlan.name} closed! RM ${closeReturnAmount.toFixed(2)} return bonus sent to Admin. ${tier.name} is now active.${validMsg}${spinMsg}`
         );
       }
     } else {
       showToast(
-        `${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.${spinMsg}`
+        `${tier.name} activated! ${tier.maxRounds} daily tasks (RM ${(tier.maxRounds * tier.taskReward).toFixed(2)}/day) ready.${validMsg}${spinMsg}`
       );
     }
   };
@@ -3607,6 +3674,8 @@ export default function App() {
           onRegister={handleUserRegister}
           onOpenDownloadApp={handleDownloadAppClick}
           isPwaInstalled={isInstalled}
+          lang={lang}
+          onChangeLang={setLang}
         />
       </>
     );
@@ -3646,9 +3715,9 @@ export default function App() {
           {screen === 'home' && (
             <div className="space-y-3 pb-4">
               {/* Top Brand Header with RGF Royal Goat Farm Logo */}
-              <header className="rgf-header px-3.5 py-2.5 flex items-center justify-between gap-2 backdrop-blur-xs border-b sticky top-0 z-20">
+              <header className="rgf-header px-3 py-2.5 flex items-center justify-between gap-2 backdrop-blur-xs border-b sticky top-0 z-20">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-11 h-11 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
+                  <div className="w-10 h-10 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
                     <img
                       src={LOGOS.darkGreenGold}
                       alt="RGF Royal Goat Farm Logo"
@@ -3657,25 +3726,26 @@ export default function App() {
                     />
                   </div>
                   <div className="min-w-0">
-                    <h1 className="text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#14532d] leading-tight truncate">
+                    <h1 className="text-[12.5px] sm:text-[14.5px] font-extrabold tracking-tight text-[#14532d] leading-tight truncate">
                       {siteConfig.brandName}
                     </h1>
-                    <p className="text-[10px] text-[#4b6355] font-semibold mt-0.5 truncate">
+                    <p className="text-[9.5px] sm:text-[10px] text-[#4b6355] font-semibold mt-0.5 truncate">
                       {siteConfig.tagline}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
+                  <LanguageToggle lang={lang} onChange={setLang} compact />
                   <button
                     onClick={() => setShowThemePicker(true)}
-                    aria-label="Color Mode & Background"
-                    title="Color Mode & Background"
-                    className="w-9 h-9 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#14532d] hover:bg-[#edf3ee] transition relative"
+                    aria-label={t.colorMode}
+                    title={t.colorMode}
+                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#14532d] hover:bg-[#edf3ee] transition relative"
                   >
-                    <Palette className="w-4 h-4" />
+                    <Palette className="w-3.5 h-3.5" />
                     {themeMode !== 'sage' && (
                       <span
-                        className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white"
+                        className="absolute bottom-1 right-1 w-2 h-2 rounded-full border border-white"
                         style={{
                           backgroundColor: (
                             RGF_THEME_MODES.find((t) => t.id === themeMode) ||
@@ -3687,18 +3757,18 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => navigateTo('profile')}
-                    aria-label="Open Profile"
-                    className="w-9 h-9 rounded-full bg-[#e4ece6] border border-[#c6d7cb] flex items-center justify-center text-[#14532d] font-bold text-xs hover:bg-[#d6e4da] transition"
+                    aria-label={t.my}
+                    className="w-8 h-8 rounded-full bg-[#e4ece6] border border-[#c6d7cb] flex items-center justify-center text-[#14532d] font-bold text-xs hover:bg-[#d6e4da] transition"
                   >
-                    <User className="w-4 h-4" />
+                    <User className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setActiveModal('notifications')}
                     aria-label="Notifications"
-                    className="w-9 h-9 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#132a1c] hover:bg-[#edf3ee] transition relative"
+                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#132a1c] hover:bg-[#edf3ee] transition relative"
                   >
-                    <Bell className="w-4 h-4" />
-                    <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-red-500" />
+                    <Bell className="w-3.5 h-3.5" />
+                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-red-500" />
                   </button>
                 </div>
               </header>
@@ -3709,6 +3779,7 @@ export default function App() {
                   siteConfig={siteConfig}
                   isDarkTheme={themeMode === 'midnight'}
                   onDismiss={() => setShowCommunityNotif(false)}
+                  lang={lang}
                 />
               )}
 
@@ -3719,6 +3790,7 @@ export default function App() {
                 managedUsers={managedUsers}
                 isDarkTheme={themeMode === 'midnight'}
                 onOpenTasks={() => navigateTo('ranch')}
+                lang={lang}
               />
 
               {/* Interactive Multi-Slide Hero Goat Farm Slider (Photo Slides + Live Animated Goat Grazing Video & Voice -> Opens Income Plans) */}
@@ -3741,7 +3813,7 @@ export default function App() {
                   </span>
                   <div className="min-w-0">
                     <span className="text-[10px] text-[#4b6355] font-bold block truncate">
-                      Total Goat Assets
+                      {t.totalGoatAssets}
                     </span>
                     <span className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
                       RM {livestockValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -3758,7 +3830,7 @@ export default function App() {
                   </span>
                   <div className="min-w-0">
                     <span className="text-[10px] text-[#4b6355] font-bold block truncate">
-                      Daily Goat Tasks
+                      {t.dailyGoatTasks}
                     </span>
                     <span
                       className={`text-[13.5px] font-extrabold tabular-nums block mt-0.5 truncate ${
@@ -3766,8 +3838,8 @@ export default function App() {
                       }`}
                     >
                       {canProcessPlanWork
-                        ? `${feedingRoundsDone} / ${maxFeedingRounds} Complete`
-                        : 'Plan Required'}
+                        ? `${feedingRoundsDone} / ${maxFeedingRounds} ${t.complete}`
+                        : t.planRequired}
                     </span>
                   </div>
                 </button>
@@ -3783,10 +3855,10 @@ export default function App() {
                     <QuickActionIcon type="deposit" />
                   </span>
                   <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
-                    Deposit
+                    {t.deposit}
                   </span>
                   <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    Top-Up RM Wallet
+                    {tr(lang, 'Top-Up RM Wallet', 'Tambah Nilai RM')}
                   </span>
                 </button>
 
@@ -3798,10 +3870,10 @@ export default function App() {
                     <QuickActionIcon type="withdraw" />
                   </span>
                   <span className="text-[11.5px] font-extrabold text-[#92400e] mt-1 leading-tight">
-                    Withdraw
+                    {t.withdraw}
                   </span>
                   <span className="text-[9.5px] text-[#b45309] font-semibold mt-0.5 leading-tight">
-                    Cash Out Payout
+                    {tr(lang, 'Cash Out Payout', 'Tarik Keluar Tunai')}
                   </span>
                 </button>
 
@@ -3814,10 +3886,10 @@ export default function App() {
                     <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
                   </div>
                   <span className="text-[11px] font-extrabold text-[#14532d] mt-1 leading-tight">
-                    Daily Try Luck +Job
+                    {tr(lang, 'Daily Try Luck +Job', 'Spin Bertuah +Kerja')}
                   </span>
                   <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    My Position &amp; Luck
+                    {tr(lang, 'My Position & Luck', 'Jawatan & Tuah')}
                   </span>
                 </button>
 
@@ -3833,10 +3905,10 @@ export default function App() {
                     <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
                   </div>
                   <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
-                    Cash Code
+                    {t.cashCode}
                   </span>
                   <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    Redeem Cash Bonus
+                    {tr(lang, 'Redeem Cash Bonus', 'Tebus Bonus Tunai')}
                   </span>
                 </button>
 
@@ -3854,10 +3926,10 @@ export default function App() {
                     <span className="absolute inset-y-0 w-8 bg-white/30 animate-shine-sweep pointer-events-none" />
                   </div>
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
-                    About Us
+                    {t.aboutUs}
                   </span>
                   <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    RGF Heritage &amp; Licence
+                    {tr(lang, 'RGF Heritage & Licence', 'Lesen & Profil RGF')}
                   </span>
                 </button>
 
@@ -3869,10 +3941,10 @@ export default function App() {
                     <QuickActionIcon type="team" />
                   </span>
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
-                    Team &amp; Referral
+                    {t.teamReferral}
                   </span>
                   <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    Referral &amp; Reward
+                    {tr(lang, 'Referral & Reward', 'Rujukan & Ganjaran')}
                   </span>
                 </button>
 
@@ -3898,10 +3970,12 @@ export default function App() {
                     </span>
                   </div>
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
-                    Download Our App
+                    {t.downloadApp}
                   </span>
                   <span className="text-[9.5px] text-[#15803d] font-bold mt-0.5 leading-tight">
-                    {isInstalled ? 'PWA Installed ✓' : 'Install Official PWA'}
+                    {isInstalled
+                      ? tr(lang, 'PWA Installed ✓', 'App Dipasang ✓')
+                      : tr(lang, 'Install Official PWA', 'Pasang App Rasmi')}
                   </span>
                 </button>
 
@@ -3921,10 +3995,10 @@ export default function App() {
                     <QuickActionIcon type="help" />
                   </span>
                   <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
-                    Help Center
+                    {t.helpCenter}
                   </span>
                   <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    24/7 Live Support
+                    {tr(lang, '24/7 Live Support', 'Sokongan 24/7')}
                   </span>
                 </button>
 
@@ -4641,16 +4715,18 @@ export default function App() {
                             }`}
                           >
                             {isActive ? (
-                              'Active Plan ✓'
+                              planExpiresAt
+                                ? `Active · ${formatValidDate(planExpiresAt)}`
+                                : 'Active Plan ✓'
                             ) : isLocked ? (
                               <>
                                 <Lock className="w-2.5 h-2.5" />
                                 <span>Locked</span>
                               </>
-                            ) : tier.featured ? (
-                              'Popular Pick'
+                            ) : tier.minAmount === 0 ? (
+                              tr(lang, '1 Day Only', '1 Hari Sahaja')
                             ) : (
-                              `${tier.durationDays}d Contract`
+                              tr(lang, `${getPlanValidityDays(tier)} Days Valid`, `Sah ${getPlanValidityDays(tier)} Hari`)
                             )}
                           </span>
                         </div>
@@ -4704,10 +4780,10 @@ export default function App() {
                                 }`}
                               >
                                 {isLocked
-                                  ? 'Coming Soon'
+                                  ? t.comingSoon
                                   : tier.minAmount > 0
-                                  ? `${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% / day`
-                                  : `${tier.durationDays}d Free`}
+                                  ? `${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% / ${tr(lang, 'day', 'hari')}`
+                                  : `${tier.durationDays}d ${tr(lang, 'Free', 'Percuma')}`}
                               </span>
                             </div>
 
@@ -4715,19 +4791,21 @@ export default function App() {
                               <div className="flex flex-col items-center justify-center">
                                 <span className="text-[#4b6355] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
                                   <Coins className="w-3 h-3 text-[#b45309] shrink-0" />
-                                  <span>Price</span>
+                                  <span>{t.price}</span>
                                 </span>
                                 <strong className="text-[#132a1c] font-extrabold mt-0.5 text-[11.5px]">
-                                  {tier.minAmount === 0 ? 'Free' : `RM ${tier.minAmount.toLocaleString()}`}
+                                  {tier.minAmount === 0
+                                    ? tr(lang, 'Free', 'Percuma')
+                                    : `RM ${tier.minAmount.toLocaleString()}`}
                                 </strong>
                                 <span className="text-[8.5px] text-[#64796c] font-semibold">
-                                  Entry Capital
+                                  {tr(lang, 'Entry Capital', 'Modal Masuk')}
                                 </span>
                               </div>
                               <div className="border-x border-[#dce6de] px-1 flex flex-col items-center justify-center">
                                 <span className="text-[#15803d] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
                                   <TrendingUp className="w-3 h-3 text-[#16a34a] shrink-0" />
-                                  <span>Daily Yield</span>
+                                  <span>{t.dailyYield}</span>
                                 </span>
                                 <strong className="text-[#15803d] font-extrabold mt-0.5 text-[11.5px]">
                                   RM {dailyIncome.toLocaleString()}
@@ -4735,30 +4813,32 @@ export default function App() {
                                 <span className="text-[8.5px] text-[#16a34a] font-semibold">
                                   {tier.minAmount > 0
                                     ? `+${((dailyIncome / tier.minAmount) * 100).toFixed(1)}% ROI`
-                                    : 'Starter Bonus'}
+                                    : tr(lang, 'Starter Bonus', 'Bonus Permulaan')}
                                 </span>
                               </div>
                               <div className="flex flex-col items-center justify-center">
                                 <span className="text-[#b45309] inline-flex items-center justify-center gap-1 text-[9.5px] font-bold">
                                   <BarChart2 className="w-3 h-3 text-[#d97706] shrink-0" />
-                                  <span>{tier.minAmount === 0 ? 'Validity' : '30-Day'}</span>
+                                  <span>{tier.minAmount === 0 ? t.validity : tr(lang, '30-Day', '30-Hari')}</span>
                                 </span>
                                 <strong className="text-[#b45309] font-extrabold mt-0.5 text-[11.5px]">
                                   {tier.minAmount === 0
-                                    ? `${tier.durationDays}d Trial`
+                                    ? `${tier.durationDays}d ${tr(lang, 'Trial', 'Percubaan')}`
                                     : `RM ${monthlyIncome.toLocaleString()}`}
                                 </strong>
                                 <span className="text-[8.5px] text-[#64796c] font-semibold">
-                                  {tier.minAmount === 0 ? 'Free Period' : 'Monthly Est.'}
+                                  {tier.minAmount === 0 ? t.freePeriod : t.monthlyEst}
                                 </span>
                               </div>
                             </div>
 
                             <div className="flex items-center justify-between gap-2 text-[10.5px] font-extrabold tabular-nums">
-                              <span className="text-[#3f5949] inline-flex items-center gap-1">
+                              <span className="text-[#3f5949] inline-flex items-center gap-1 min-w-0 truncate">
                                 <Clock className="w-3 h-3 text-[#15803d] shrink-0" />
-                                <span>
-                                  {tier.maxRounds} Tasks/Day · {tier.durationDays}d
+                                <span className="truncate">
+                                  {isActive && planExpiresAt
+                                    ? `${tr(lang, 'Valid till', 'Sah hingga')} ${formatValidDate(planExpiresAt)}`
+                                    : `${tier.maxRounds} ${t.tasksPerDay} · ${getPlanValidityDays(tier)}d ${tr(lang, 'Valid', 'Sah')}`}
                                 </span>
                               </span>
                               <span
@@ -4773,18 +4853,18 @@ export default function App() {
                                 }`}
                               >
                                 {isActive ? (
-                                  'Running ✓'
+                                  t.running
                                 ) : isLocked ? (
                                   <>
                                     <Lock className="w-3 h-3" />
-                                    <span>Locked · Soon</span>
+                                    <span>{t.lockedSoon}</span>
                                   </>
                                 ) : canAfford ? (
-                                  'Buy & Activate →'
+                                  t.buyActivate
                                 ) : tier.minAmount === 0 ? (
-                                  `Start ${tier.durationDays}d Free →`
+                                  `${tr(lang, 'Start', 'Mula')} ${tier.durationDays}d ${tr(lang, 'Free', 'Percuma')} →`
                                 ) : (
-                                  'Plan Details →'
+                                  t.planDetails
                                 )}
                               </span>
                             </div>
@@ -4951,6 +5031,14 @@ export default function App() {
                       <p className="text-[11px] text-[#4b6355] tabular-nums">
                         • Feeding Rounds: <strong className="text-[#132a1c]">{feedingRoundsDone} / {maxFeedingRounds}</strong>
                       </p>
+                      {activePlan && planExpiresAt && (
+                        <p className="text-[11px] text-[#15803d] font-semibold tabular-nums">
+                          • {tr(lang, 'Valid Until', 'Sah Hingga')}:{' '}
+                          <strong>{formatValidDate(planExpiresAt)}</strong>{' '}
+                          ({Math.max(1, Math.ceil((planExpiresAt - Date.now()) / 86400000))}d{' '}
+                          {tr(lang, 'left', 'baki')})
+                        </p>
+                      )}
                     </div>
                     <ChevronRight className="w-4 h-4 text-[#8ca394] shrink-0" />
                   </div>
@@ -5415,32 +5503,33 @@ export default function App() {
                     >
                       <ArrowLeft className="w-5 h-5" />
                     </button>
-                    <div>
-                      <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                        My Account &amp; Profile
+                    <div className="min-w-0">
+                      <h2 className="text-[14px] font-extrabold text-[#132a1c] leading-tight truncate">
+                        {t.myAccountProfile}
                       </h2>
-                      <p className="text-[11px] text-[#5c7264]">
-                        Wallet, Payment Binding &amp; Security Settings
+                      <p className="text-[10.5px] text-[#5c7264] truncate">
+                        {t.profileSub}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <LanguageToggle lang={lang} onChange={setLang} compact />
                     <button
                       type="button"
                       onClick={() => setProfileTab('settings')}
                       aria-label="Profile Settings"
-                      className="w-9 h-9 rounded-xl bg-[#edf6ef] border border-[#cde0d1] flex items-center justify-center text-[#14532d]"
+                      className="w-8 h-8 rounded-xl bg-[#edf6ef] border border-[#cde0d1] flex items-center justify-center text-[#14532d]"
                     >
                       <Settings className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={handleUserLogout}
-                      aria-label="Sign Out"
-                      className="px-2.5 h-9 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fecaca] text-[#b91c1c] text-[11px] font-extrabold inline-flex items-center gap-1 transition"
+                      aria-label={t.signOut}
+                      className="px-2 h-8 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fecaca] text-[#b91c1c] text-[10.5px] font-extrabold inline-flex items-center gap-1 transition"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign Out</span>
+                      <span className="hidden sm:inline">{t.signOut}</span>
                     </button>
                   </div>
                 </div>
@@ -6638,7 +6727,7 @@ export default function App() {
             }`}
           >
             <BottomNav2DIcon tab="home" active={screen === 'home'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">Home</span>
+            <span className="text-[10px] leading-none whitespace-nowrap">{t.home}</span>
           </button>
 
           <button
@@ -6650,13 +6739,13 @@ export default function App() {
             }`}
           >
             <BottomNav2DIcon tab="income" active={screen === 'income'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">Income</span>
+            <span className="text-[10px] leading-none whitespace-nowrap">{t.income}</span>
           </button>
 
           {/* Center Animated 2D Spinning Royal Goat Medallion Button with Daily Task Label */}
           <button
             onClick={() => navigateTo('tasks')}
-            aria-label="Daily Task"
+            aria-label={t.dailyTask}
             className="flex flex-col items-center justify-center -mt-3.5 group active:translate-y-[2px] transition-transform"
           >
             <div
@@ -6675,7 +6764,7 @@ export default function App() {
                   : 'text-[#3f5949] font-extrabold'
               }`}
             >
-              Daily Task
+              {t.dailyTask}
             </span>
           </button>
 
@@ -6688,7 +6777,7 @@ export default function App() {
             }`}
           >
             <BottomNav2DIcon tab="ranch" active={screen === 'ranch'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">Ranch</span>
+            <span className="text-[10px] leading-none whitespace-nowrap">{t.ranch}</span>
           </button>
 
           <button
@@ -6700,7 +6789,7 @@ export default function App() {
             }`}
           >
             <BottomNav2DIcon tab="my" active={screen === 'profile'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">My</span>
+            <span className="text-[10px] leading-none whitespace-nowrap">{t.my}</span>
           </button>
         </nav>
         )}
@@ -7259,6 +7348,24 @@ export default function App() {
                       </div>
                     </>
                   )}
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">{tr(lang, 'Plan Validity', 'Tempoh Sah Pelan')}</span>
+                    <strong className={isIntern ? 'text-[#b45309]' : 'text-[#15803d]'}>
+                      {isIntern
+                        ? tr(lang, '1 Day Only (Free Trial)', '1 Hari Sahaja (Percuma)')
+                        : tr(lang, `${getPlanValidityDays(selectedTier)} Days (1 Year)`, `${getPlanValidityDays(selectedTier)} Hari (1 Tahun)`)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#5c7264]">{tr(lang, 'Valid Date', 'Tarikh Sah')}</span>
+                    <strong className="text-[#132a1c]">
+                      {isActivePlan && planActivatedAt && planExpiresAt
+                        ? `${formatValidDate(planActivatedAt)} → ${formatValidDate(planExpiresAt)}`
+                        : `${formatValidDate(Date.now())} → ${formatValidDate(
+                            Date.now() + getPlanValidityDays(selectedTier) * 86400000
+                          )}`}
+                    </strong>
+                  </div>
                   <div className="flex justify-between pt-1.5 border-t border-[#dce6de]">
                     <span className="text-[#5c7264]">Your Wallet Balance</span>
                     <strong className={hasEnoughBalance ? 'text-[#15803d]' : 'text-[#b45309]'}>

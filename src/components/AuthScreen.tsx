@@ -16,6 +16,7 @@ import {
   UserPlus
 } from 'lucide-react';
 import { LOGOS, ManagedUser, SiteConfig } from '../types/rgf';
+import { AppLang, LanguageToggle, tr } from '../utils/i18n';
 import largeGoatFlockImg from '../assets/images/large_goat_flock_pasture_1797508668431.jpg';
 import goatsEatingFodderImg from '../assets/images/goats_eating_green_fodder_1797508666823.jpg';
 import babyGoatsHillsideImg from '../assets/images/baby_goats_herd_hillside_1797508671695.jpg';
@@ -37,6 +38,8 @@ interface AuthScreenProps {
   }) => string | null;
   onOpenDownloadApp?: () => void;
   isPwaInstalled?: boolean;
+  lang?: AppLang;
+  onChangeLang?: (lang: AppLang) => void;
 }
 
 const CREST_CHOICES = [
@@ -61,7 +64,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onQuickUserLogin,
   onRegister,
   onOpenDownloadApp,
-  isPwaInstalled = false
+  isPwaInstalled = false,
+  lang = 'en',
+  onChangeLang
 }) => {
   const urlRefCode = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -289,15 +294,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-base sm:text-lg font-extrabold text-[#132a1c] leading-tight truncate">
-                    {authTab === 'login' ? 'Member Sign In' : 'Quick Farm Registration'}
+                    {authTab === 'login'
+                      ? tr(lang, 'Member Sign In', 'Log Masuk Ahli')
+                      : tr(lang, 'Quick Farm Registration', 'Pendaftaran Pantas Ladang')}
                   </h2>
                   <p className="text-xs text-[#5c7264] truncate">
                     {authTab === 'login'
-                      ? 'Enter Member ID, Phone, or Email'
-                      : 'Instant ID & Goat Crest setup in seconds'}
+                      ? tr(lang, 'Enter Member ID, Phone, or Email', 'Masukkan ID Ahli, Telefon, atau E-mel')
+                      : tr(lang, 'Instant ID & Goat Crest setup in seconds', 'Cipta ID & Lencana dalam beberapa saat')}
                   </p>
                 </div>
               </div>
+              {onChangeLang && (
+                <LanguageToggle lang={lang} onChange={onChangeLang} compact />
+              )}
             </div>
 
             {/* Segmented Mode Toggle */}
@@ -315,7 +325,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 }`}
               >
                 <User className="w-3.5 h-3.5 shrink-0" />
-                <span>Sign In</span>
+                <span>{tr(lang, 'Sign In', 'Log Masuk')}</span>
               </button>
               <button
                 type="button"
@@ -330,7 +340,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                <span>Create Account</span>
+                <span>{tr(lang, 'Create Account', 'Daftar Akaun')}</span>
               </button>
             </div>
 
