@@ -5,6 +5,8 @@ import {
   ChevronRight,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
+  Users,
   Wallet,
   Check,
   X,
@@ -39,12 +41,12 @@ import {
   ExternalLink,
   Share,
   Globe,
-  Palette
+  Palette,
+  Building2
 } from 'lucide-react';
 import {
   QuickActionIcon,
   WorkingHallIsometricIllustration,
-  ProcessStepGoatIcon,
   StatVault2DIcon,
   StatClipboard2DIcon,
   BottomNav2DIcon,
@@ -54,6 +56,11 @@ import {
   CashMoneyLogo2D,
   MagicGiftBox2D
 } from './components/Illustrations';
+import {
+  AnimatedTaskLiveStage,
+  AnimatedTaskStepIcon,
+  TaskAnimStep
+} from './components/AnimatedTaskScenes';
 import { RealGoatHerdShowcase } from './components/RealGoatHerdShowcase';
 import { HeroFarmSlider } from './components/HeroFarmSlider';
 import { AdminPanel } from './components/AdminPanel';
@@ -67,14 +74,27 @@ import {
   RGF_THEME_MODES,
   isValidThemeMode,
   TopCommunityNotifBar,
+  DynamicAdminTextBar,
   ThemeModePickerModal
 } from './components/ThemeAndCommunityBars';
 import { LiveTaskTicker } from './components/LiveTaskTicker';
+import {
+  WithdrawTipModal,
+  SetFundPasswordModal,
+  RealNameAuthModal,
+  BankPickerModal
+} from './components/WithdrawalSetupModals';
+import {
+  MALAYSIA_BANKS_AND_EWALLETS,
+  maskAccountNumber,
+  getBankOptionByName
+} from './utils/banks';
 import { AppLang, LANG_TEXT, LanguageToggle, getSavedLang, saveLang, tr } from './utils/i18n';
 import { usePWAInstall, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   ackServerOrderCredit,
   approveAdminServerOrder,
+  fetchServerOrder,
   rejectAdminServerOrder,
   ServerMerchantOrder
 } from './utils/merchantApi';
@@ -107,6 +127,7 @@ import {
   DEFAULT_CASH_CODES,
   DEFAULT_MANAGEMENT_RANKS,
   RANK_ROLE_AVATARS,
+  TASK_ROLE_META,
   LEGACY_DEFAULT_RANK_LOGOS
 } from './types/rgf';
 
@@ -119,7 +140,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 10;
+const TIER_ART_VERSION = 13;
 
 function formatValidDate(ts: number): string {
   return new Date(ts).toLocaleDateString('en-GB', {
@@ -227,11 +248,14 @@ function loadInitialState(): PersistedAppState {
 
     // Upgrade built-in RGF plans, CHOW KONG MING QR gateways & minWithdraw when schema updates
     const needsArtRefresh = !parsed.tierArtVersion || parsed.tierArtVersion < TIER_ART_VERSION;
+    const removedTierIds = new Set(['r7', 'r8', 'r9']);
     const defaultTierIds = new Set(DEFAULT_TIERS.map((t) => t.id));
-    const customUserTiers = rawTiers.filter((t) => !defaultTierIds.has(t.id));
-    const upgradedTiers = needsArtRefresh
-      ? [...DEFAULT_TIERS, ...customUserTiers]
-      : rawTiers;
+    const customUserTiers = rawTiers.filter(
+      (t) => !defaultTierIds.has(t.id) && !removedTierIds.has(t.id)
+    );
+    const upgradedTiers = (
+      needsArtRefresh ? [...DEFAULT_TIERS, ...customUserTiers] : rawTiers
+    ).filter((t) => !removedTierIds.has(t.id));
 
     const defaultTaskArtMap = new Map(DEFAULT_RANCH_TASKS.map((t) => [t.id, t.imgSrc]));
     const upgradedTasks = needsArtRefresh
@@ -291,7 +315,10 @@ function loadInitialState(): PersistedAppState {
       ranchTasks: finalTasks,
       requests: Array.isArray(parsed.requests) ? parsed.requests : [],
       ...(() => {
-        const savedActiveId = parsed.activePlanId || null;
+        const savedActiveId =
+          parsed.activePlanId && !removedTierIds.has(parsed.activePlanId)
+            ? parsed.activePlanId
+            : null;
         if (!savedActiveId) {
           return { activePlanId: null, planActivatedAt: null, planExpiresAt: null };
         }
@@ -335,7 +362,7 @@ function loadInitialState(): PersistedAppState {
               return {
                 ...rank,
                 logoSrc:
-                  isLegacyDefault && roleAvatar
+                  (needsArtRefresh || isLegacyDefault) && roleAvatar
                     ? roleAvatar
                     : rank.logoSrc || defRank?.logoSrc || roleAvatar || LOGOS.goldLaurelBadge
               };
@@ -361,10 +388,19 @@ function loadInitialState(): PersistedAppState {
       })(),
       lastSpinAt:
         typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null,
-      spinCredits:
-        typeof parsed.spinCredits === 'number' && !isNaN(parsed.spinCredits) && parsed.spinCredits >= 0
+      spinCredits: (() => {
+        const savedPlanId = parsed.activePlanId || null;
+        const savedPlan = savedPlanId
+          ? upgradedTiers.find((t) => t.id === savedPlanId) || null
+          : null;
+        const hasPaidPlanOnLoad = Boolean(savedPlan && savedPlan.minAmount > 0);
+        if (!hasPaidPlanOnLoad) return 0;
+        return typeof parsed.spinCredits === 'number' &&
+          !isNaN(parsed.spinCredits) &&
+          parsed.spinCredits >= 0
           ? Math.floor(parsed.spinCredits)
-          : 0,
+          : 0;
+      })(),
       totalSpinsUsed:
         typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
           ? Math.floor(parsed.totalSpinsUsed)
@@ -377,12 +413,16 @@ function loadInitialState(): PersistedAppState {
           ? parsed.userProfile.boundAccounts
           : []
       },
-      managedUsers:
-        Array.isArray(parsed.managedUsers) && parsed.managedUsers.length > 0
-          ? parsed.managedUsers
-          : parsed.activeUserDeleted
-          ? []
-          : DEFAULT_MANAGED_USERS,
+      managedUsers: (Array.isArray(parsed.managedUsers) && parsed.managedUsers.length > 0
+        ? parsed.managedUsers
+        : parsed.activeUserDeleted
+        ? []
+        : DEFAULT_MANAGED_USERS
+      ).map((u) =>
+        u.activePlanId && removedTierIds.has(u.activePlanId)
+          ? { ...u, activePlanId: null }
+          : u
+      ),
       activeUserDeleted: Boolean(parsed.activeUserDeleted),
       isAuthenticated: Boolean(parsed.isAuthenticated),
       tierArtVersion: TIER_ART_VERSION
@@ -470,6 +510,36 @@ export default function App() {
 
   // Admin CMS & System State
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(initialState.siteConfig);
+
+  useEffect(() => {
+    const rootStyle = document.documentElement.style;
+    const isValidHex = (v?: string) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim());
+    if (isValidHex(siteConfig.siteHeadingColor)) {
+      rootStyle.setProperty('--rgf-dyn-heading', siteConfig.siteHeadingColor!.trim());
+    } else {
+      rootStyle.removeProperty('--rgf-dyn-heading');
+    }
+    if (isValidHex(siteConfig.siteAccentColor)) {
+      rootStyle.setProperty('--rgf-dyn-accent', siteConfig.siteAccentColor!.trim());
+    } else {
+      rootStyle.removeProperty('--rgf-dyn-accent');
+    }
+    if (isValidHex(siteConfig.siteBodyTextColor)) {
+      rootStyle.setProperty('--rgf-dyn-body', siteConfig.siteBodyTextColor!.trim());
+    } else {
+      rootStyle.removeProperty('--rgf-dyn-body');
+    }
+    if (isValidHex(siteConfig.siteMutedTextColor)) {
+      rootStyle.setProperty('--rgf-dyn-muted', siteConfig.siteMutedTextColor!.trim());
+    } else {
+      rootStyle.removeProperty('--rgf-dyn-muted');
+    }
+  }, [
+    siteConfig.siteHeadingColor,
+    siteConfig.siteAccentColor,
+    siteConfig.siteBodyTextColor,
+    siteConfig.siteMutedTextColor
+  ]);
   const [gateways, setGateways] = useState<PaymentGateway[]>(initialState.gateways);
   const [tiers, setTiers] = useState<InvestmentTier[]>(initialState.tiers);
   const [ranchTasks, setRanchTasks] = useState<RanchTaskItem[]>(initialState.ranchTasks);
@@ -584,8 +654,22 @@ export default function App() {
     const firstUnbound = initialState.gateways.find((g) => g.enabled && !boundSet.has(g.id));
     return firstUnbound?.id || initialState.gateways[0]?.id || 'gw-duitnow';
   });
-  const [bindAccountName, setBindAccountName] = useState<string>('');
+  const [bindAccountName, setBindAccountName] = useState<string>(
+    initialState.userProfile.realName || ''
+  );
   const [bindAccountNumber, setBindAccountNumber] = useState<string>('');
+  const [bindBankName, setBindBankName] = useState<string>(
+    MALAYSIA_BANKS_AND_EWALLETS[0].name
+  );
+  const [showBankPicker, setShowBankPicker] = useState<boolean>(false);
+  const [showRealNameModal, setShowRealNameModal] = useState<boolean>(false);
+  const [showSetFundPassModal, setShowSetFundPassModal] = useState<boolean>(false);
+  const [withdrawTipKind, setWithdrawTipKind] = useState<
+    'no_fund_password' | 'no_bank_card' | null
+  >(null);
+  const [depositChannelTab, setDepositChannelTab] = useState<
+    'all' | 'duitnow' | 'ewallet' | 'bank'
+  >('all');
   const [managedUsers, setManagedUsers] = useState<ManagedUser[]>(initialState.managedUsers);
   const [activeUserDeleted, setActiveUserDeleted] = useState<boolean>(
     Boolean(initialState.activeUserDeleted)
@@ -718,7 +802,9 @@ export default function App() {
             avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
             boundAccounts: userProfile.boundAccounts,
             spinCredits,
-            totalSpinsUsed
+            totalSpinsUsed,
+            realName: userProfile.realName,
+            realNameVerified: userProfile.realNameVerified
           },
           ...prev
         ];
@@ -736,9 +822,12 @@ export default function App() {
           u.loginPassword === userProfile.loginPassword &&
           u.fundPassword === userProfile.fundPassword &&
           u.avatarLogo === (userProfile.avatarLogo || LOGOS.darkGreenGold) &&
-          (u.boundAccounts?.length || 0) === userProfile.boundAccounts.length &&
+          (u.boundAccounts?.map((b) => `${b.id}:${b.accountNumber}`).join('|') || '') ===
+            userProfile.boundAccounts.map((b) => `${b.id}:${b.accountNumber}`).join('|') &&
           (u.spinCredits ?? 0) === spinCredits &&
-          (u.totalSpinsUsed ?? 0) === totalSpinsUsed
+          (u.totalSpinsUsed ?? 0) === totalSpinsUsed &&
+          u.realName === userProfile.realName &&
+          Boolean(u.realNameVerified) === Boolean(userProfile.realNameVerified)
         ) {
           return u;
         }
@@ -756,7 +845,9 @@ export default function App() {
           avatarLogo: userProfile.avatarLogo || LOGOS.darkGreenGold,
           boundAccounts: userProfile.boundAccounts,
           spinCredits,
-          totalSpinsUsed
+          totalSpinsUsed,
+          realName: userProfile.realName,
+          realNameVerified: userProfile.realNameVerified
         };
       });
       return changed ? next : prev;
@@ -771,6 +862,8 @@ export default function App() {
     userProfile.fundPassword,
     userProfile.avatarLogo,
     userProfile.boundAccounts,
+    userProfile.realName,
+    userProfile.realNameVerified,
     walletBalance,
     totalEarnings,
     activePlanId,
@@ -1101,12 +1194,61 @@ export default function App() {
     setAmountInput(String(Math.max(siteConfig.minWithdraw, 20)));
     const firstBound = userProfile.boundAccounts[0];
     if (firstBound) {
+      setSelectedBoundAccId(firstBound.id);
       setSelectedGatewayId(firstBound.gatewayId);
       setWithdrawAccountName(firstBound.accountName);
       setWithdrawAccountNumber(firstBound.accountNumber);
+    } else {
+      setSelectedBoundAccId('');
     }
     navigateTo('withdraw');
+    if (!userProfile.fundPassword) {
+      setWithdrawTipKind('no_fund_password');
+    } else if (userProfile.boundAccounts.length === 0) {
+      setWithdrawTipKind('no_bank_card');
+    }
   };
+
+  // Safe Hosted Checkout Return URL handler:
+  // Reads ?payment_order=<orderId> and ALWAYS verifies authoritative order status on the server.
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const returnOrderId = (params.get('payment_order') || '').trim();
+      if (!returnOrderId || !/^[A-Za-z0-9_-]{4,64}$/.test(returnOrderId)) return;
+
+      params.delete('payment_order');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+
+      let cancelled = false;
+      void fetchServerOrder(returnOrderId).then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.order) {
+          setPendingPaymentOrder({
+            orderId: res.order.orderId,
+            amount: res.order.amount,
+            gatewayId: res.order.gatewayId
+          });
+          navigateTo('payment');
+        } else {
+          showToast(
+            tr(
+              lang,
+              'Could not verify returned payment order on server.',
+              'Tidak dapat mengesahkan pesanan pembayaran pada pelayan.'
+            )
+          );
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    } catch {
+      // ignore malformed URL
+    }
+  }, []);
 
   const clearProcessingTimers = () => {
     processingTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -1356,15 +1498,14 @@ export default function App() {
     const allowDailyMode = siteConfig.dailySpinAllowDailyMode === true;
     const spinMode =
       siteConfig.dailySpinMode === 'daily_vip' && allowDailyMode ? 'daily_vip' : 'per_plan';
-    const vipOnly = siteConfig.dailySpinVipOnly !== false;
-    const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
+    const isPaidPlanMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
     if (siteConfig.dailySpinMode === 'daily_vip' && !allowDailyMode) {
       showToast('Daily Spin is currently closed by Admin. Only Paid Plan Spin (1 per plan) is active.');
       return;
     }
-    if (vipOnly && !isVipMember) {
+    if (!isPaidPlanMember) {
       showToast(
-        'Premium Users Only! Buy a paid plan (R1–R3) to unlock Bonus Spin. Free plan cannot spin.'
+        'Deposit & Paid Plan Required! Buy a paid plan (R1–R3) to unlock 1 Bonus Spin. Free plan cannot spin.'
       );
       return;
     }
@@ -1496,7 +1637,9 @@ export default function App() {
     const validDays = getPlanValidityDays(tier);
     const activatedMs = Date.now();
     const expiresMs = activatedMs + validDays * 86400000;
-    setHasDeposited(true);
+    if (tier.minAmount > 0) {
+      setHasDeposited(true);
+    }
     setActivePlanId(tier.id);
     setPlanActivatedAt(activatedMs);
     setPlanExpiresAt(expiresMs);
@@ -1668,51 +1811,109 @@ export default function App() {
     showToast('Login password updated successfully!');
   };
 
-  const handleChangeFundPassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (userProfile.fundPassword && currentFundPass !== userProfile.fundPassword) {
-      showToast('Current fund password is incorrect.');
-      return;
+  const handleSaveFundPasswordDirect = (
+    currentPass: string,
+    newPass: string,
+    confirmPass: string
+  ): boolean => {
+    if (userProfile.fundPassword && currentPass !== userProfile.fundPassword) {
+      showToast(
+        tr(lang, 'Current fund password is incorrect.', 'Kata laluan dana semasa tidak tepat.')
+      );
+      return false;
     }
-    if (newFundPass.trim().length < 4) {
-      showToast('Fund password must be at least 4 characters.');
-      return;
+    if (newPass.trim().length < 4) {
+      showToast(
+        tr(
+          lang,
+          'Fund password must be at least 4 characters.',
+          'Kata laluan dana mesti sekurang-kurangnya 4 aksara.'
+        )
+      );
+      return false;
     }
-    if (newFundPass !== confirmFundPass) {
-      showToast('New fund passwords do not match.');
-      return;
+    if (newPass !== confirmPass) {
+      showToast(
+        tr(lang, 'New fund passwords do not match.', 'Kata laluan dana baru tidak sepadan.')
+      );
+      return false;
     }
-    setUserProfile((prev) => ({ ...prev, fundPassword: newFundPass }));
+    const wasEmpty = !userProfile.fundPassword;
+    setUserProfile((prev) => ({ ...prev, fundPassword: newPass }));
     setCurrentFundPass('');
     setNewFundPass('');
     setConfirmFundPass('');
     showToast(
-      userProfile.fundPassword
-        ? 'Fund password updated successfully!'
-        : 'Fund password set successfully!'
+      wasEmpty
+        ? tr(lang, 'Fund password set successfully!', 'Kata laluan dana berjaya ditetapkan!')
+        : tr(lang, 'Fund password updated successfully!', 'Kata laluan dana berjaya dikemaskini!')
+    );
+    if (wasEmpty && userProfile.boundAccounts.length === 0) {
+      window.setTimeout(() => {
+        setWithdrawTipKind('no_bank_card');
+      }, 250);
+    }
+    return true;
+  };
+
+  const handleChangeFundPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    handleSaveFundPasswordDirect(currentFundPass, newFundPass, confirmFundPass);
+  };
+
+  const handleSaveRealName = (verifiedName: string) => {
+    const clean = verifiedName.trim();
+    if (clean.length < 2) return;
+    setUserProfile((prev) => ({
+      ...prev,
+      realName: clean,
+      realNameVerified: true
+    }));
+    setBindAccountName(clean);
+    showToast(
+      tr(
+        lang,
+        'Real-name authentication completed!',
+        'Pengesahan nama sebenar berjaya dilengkapkan!'
+      )
     );
   };
 
   const handleBindPaymentAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetGateway = enabledGateways.find((g) => g.id === bindGatewayId);
-    if (!targetGateway) {
-      showToast('Please select a payment gateway to bind.');
+    if (!userProfile.realNameVerified) {
+      showToast(
+        tr(
+          lang,
+          'Please complete real-name authentication before adding a bank card.',
+          'Sila lengkapkan pengesahan nama sebenar sebelum menambah kad bank.'
+        )
+      );
+      setShowRealNameModal(true);
       return;
     }
-    const alreadyBound = userProfile.boundAccounts.some(
-      (b) => b.gatewayId === targetGateway.id
-    );
-    if (alreadyBound) {
+    const existingBoundIds = new Set(userProfile.boundAccounts.map((b) => b.gatewayId));
+    const preferredGateway = enabledGateways.find((g) => g.id === bindGatewayId);
+    const targetGateway =
+      preferredGateway && !existingBoundIds.has(preferredGateway.id)
+        ? preferredGateway
+        : enabledGateways.find((g) => !existingBoundIds.has(g.id)) || preferredGateway || null;
+    if (!targetGateway) {
+      showToast('No payment gateway is available to bind.');
+      return;
+    }
+    if (existingBoundIds.has(targetGateway.id)) {
       showToast(
-        `${targetGateway.name} is already bound and locked. You cannot bind the same gateway again.`
+        `${targetGateway.name} is already bound and locked. Please choose another gateway.`
       );
       return;
     }
-    const cleanHolder = bindAccountName.trim();
-    const cleanNumber = bindAccountNumber.trim();
-    if (!cleanHolder || cleanNumber.length < 4) {
-      showToast('Enter valid recipient full name and account/eWallet number.');
+    const cleanHolder = (userProfile.realName || bindAccountName).trim();
+    const cleanNumber = bindAccountNumber.replace(/\s+/g, ' ').trim();
+    const cleanDigitsOnly = cleanNumber.replace(/[^A-Za-z0-9]/g, '');
+    const chosenBankName = bindBankName.trim() || targetGateway.bankName || targetGateway.name;
+    if (!cleanHolder || cleanDigitsOnly.length < 4) {
+      showToast('Enter valid recipient full name and account/eWallet number (min 4 digits).');
       return;
     }
 
@@ -1726,6 +1927,7 @@ export default function App() {
       gatewayId: targetGateway.id,
       gatewayName: targetGateway.name,
       provider: targetGateway.provider,
+      bankName: chosenBankName,
       accountName: cleanHolder,
       accountNumber: cleanNumber,
       boundAt
@@ -1736,19 +1938,18 @@ export default function App() {
       ...prev,
       boundAccounts: nextBound
     }));
-    setBindAccountName('');
     setBindAccountNumber('');
+    setSelectedBoundAccId(newBinding.id);
+    setSelectedGatewayId(targetGateway.id);
+    setWithdrawAccountName(cleanHolder);
+    setWithdrawAccountNumber(cleanNumber);
 
     const boundIds = new Set(nextBound.map((b) => b.gatewayId));
     const nextFreeGw = enabledGateways.find((g) => !boundIds.has(g.id));
     if (nextFreeGw) {
       setBindGatewayId(nextFreeGw.id);
     }
-    if (activeGateway?.id === targetGateway.id) {
-      setWithdrawAccountName(cleanHolder);
-      setWithdrawAccountNumber(cleanNumber);
-    }
-    showToast(`${targetGateway.name} bound & locked! Same gateway cannot be bound again.`);
+    showToast(`${chosenBankName} bound & locked! Ready for withdrawal.`);
   };
 
   const handleWalletSubmit = (overrideMode?: 'recharge' | 'withdraw') => {
@@ -1802,6 +2003,14 @@ export default function App() {
       showToast('Withdrawals are temporarily paused by Admin.');
       return;
     }
+    if (!userProfile.fundPassword) {
+      setWithdrawTipKind('no_fund_password');
+      return;
+    }
+    if (!holderName || !accountNum) {
+      setWithdrawTipKind('no_bank_card');
+      return;
+    }
     if (val < siteConfig.minWithdraw) {
       showToast(`Minimum withdrawal is RM ${siteConfig.minWithdraw.toFixed(2)}.`);
       return;
@@ -1810,22 +2019,18 @@ export default function App() {
       showToast('Insufficient wallet balance for withdrawal.');
       return;
     }
-    if (!holderName || !accountNum) {
-      showToast('Please bind your payment account in My → Payment Bind or enter account details.');
-      return;
-    }
-    if (userProfile.fundPassword && withdrawFundPassword !== userProfile.fundPassword) {
-      showToast('Incorrect fund password. Check My → Profile Settings.');
-      return;
-    }
     if (!withdrawFundPassword.trim()) {
       showToast('Please enter your fund password.');
       return;
     }
+    if (withdrawFundPassword !== userProfile.fundPassword) {
+      showToast('Incorrect fund password. Check My → Profile Settings.');
+      return;
+    }
 
     const reqId = `REQ-${Date.now()}`;
-    const payoutRef = `${holderName} · ${accountNum}`;
-    setWalletBalance((prev) => Number((prev - val).toFixed(2)));
+    const payoutRef = `${activeBoundAcc?.bankName || methodLabel} · ${holderName} · ${accountNum}`;
+    setWalletBalance((prev) => Math.max(0, Number((prev - val).toFixed(2))));
     setRequests((prev) => [
       {
         id: reqId,
@@ -2371,16 +2576,18 @@ export default function App() {
       setWalletBalance(patch.walletBalance);
       setTotalEarnings(patch.totalEarnings);
       setActivePlanId(patch.activePlanId);
-      setSpinCredits(patch.spinCredits);
       setTotalSpinsUsed(patch.totalSpinsUsed);
       if (patch.activePlanId) {
         const planObj = tiers.find((t) => t.id === patch.activePlanId);
-        setHasDeposited(true);
+        const isPaidPlan = Boolean(planObj && planObj.minAmount > 0);
+        setHasDeposited(isPaidPlan || patch.walletBalance > 0);
+        setSpinCredits(isPaidPlan ? patch.spinCredits : 0);
         if (planObj && planObj.minAmount > 0) {
           setLivestockValue(planObj.minAmount);
         }
       } else {
         setHasDeposited(patch.walletBalance > 0);
+        setSpinCredits(0);
       }
     }
 
@@ -2404,8 +2611,12 @@ export default function App() {
     setWalletBalance(target.walletBalance);
     setTotalEarnings(target.totalEarnings);
     setActivePlanId(target.activePlanId);
-    setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
-    setSpinCredits(target.spinCredits ?? 0);
+    const assignedPlan = target.activePlanId
+      ? tiers.find((t) => t.id === target.activePlanId) || null
+      : null;
+    const isPaidAssigned = Boolean(assignedPlan && assignedPlan.minAmount > 0);
+    setHasDeposited(target.walletBalance > 0 || isPaidAssigned);
+    setSpinCredits(isPaidAssigned ? (target.spinCredits ?? 0) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     showToast(`Switched user preview to ${target.fullName} (${target.id}).`);
   };
@@ -2415,21 +2626,27 @@ export default function App() {
     setFeedingRoundsDone(0);
     if (planId) {
       const target = tiers.find((t) => t.id === planId);
-      setHasDeposited(true);
-      if (target && livestockValue === 0) {
+      const isPaidTarget = Boolean(target && target.minAmount > 0);
+      if (isPaidTarget) {
+        setHasDeposited(true);
+      }
+      if (target && isPaidTarget && livestockValue === 0) {
         setLivestockValue(target.minAmount);
       }
       const bonusSpins =
-        target && target.minAmount > 0 && siteConfig.dailySpinEnabled !== false
+        isPaidTarget && siteConfig.dailySpinEnabled !== false
           ? Math.max(0, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 0))
           : 0;
       if (bonusSpins > 0) {
         setSpinCredits((prev) => prev + bonusSpins);
+      } else if (!isPaidTarget) {
+        setSpinCredits(0);
       }
       showToast(
         `Assigned ${target?.name || 'plan'} (${target?.maxRounds || 0} tasks/day) to user${bonusSpins > 0 ? ` +${bonusSpins} VIP spin!` : '.'}`
       );
     } else {
+      setSpinCredits(0);
       showToast('Revoked user active plan.');
     }
   };
@@ -3026,16 +3243,23 @@ export default function App() {
       loginPassword: target.loginPassword || '123456',
       fundPassword: target.fundPassword || '',
       avatarLogo: target.avatarLogo || LOGOS.darkGreenGold,
-      boundAccounts: Array.isArray(target.boundAccounts) ? target.boundAccounts : []
+      boundAccounts: Array.isArray(target.boundAccounts) ? target.boundAccounts : [],
+      realName: target.realName,
+      realNameVerified: target.realNameVerified
     });
+    setBindAccountName(target.realName || '');
     setProfileNameInput(target.fullName);
     setProfileEmailInput(target.email);
     setProfilePhoneInput(target.phone);
     setWalletBalance(target.walletBalance);
     setTotalEarnings(target.totalEarnings);
     setActivePlanId(target.activePlanId);
-    setHasDeposited(target.walletBalance > 0 || Boolean(target.activePlanId));
-    setSpinCredits(target.spinCredits ?? 0);
+    const targetPlanObj = target.activePlanId
+      ? tiers.find((t) => t.id === target.activePlanId) || null
+      : null;
+    const isPaidTargetMember = Boolean(targetPlanObj && targetPlanObj.minAmount > 0);
+    setHasDeposited(target.walletBalance > 0 || isPaidTargetMember);
+    setSpinCredits(isPaidTargetMember ? (target.spinCredits ?? 0) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     setIsAuthenticated(true);
     setScreen('home');
@@ -3713,11 +3937,11 @@ export default function App() {
               SCREEN 1: HOME & SERVICES (ROYAL GOAT FARM)
              --------------------------------------------------------------- */}
           {screen === 'home' && (
-            <div className="space-y-3 pb-4">
-              {/* Top Brand Header with RGF Royal Goat Farm Logo */}
-              <header className="rgf-header px-3 py-2.5 flex items-center justify-between gap-2 backdrop-blur-xs border-b sticky top-0 z-20">
+            <div className="space-y-2 pb-3">
+              {/* Compact Sticky Brand Header */}
+              <header className="rgf-header px-3 py-2 flex items-center justify-between gap-2 backdrop-blur-md border-b sticky top-0 z-20">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-10 h-10 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
+                  <div className="w-9 h-9 rounded-full border-2 border-[#15803d] bg-[#f7f9f5] overflow-hidden shadow-xs shrink-0">
                     <img
                       src={LOGOS.darkGreenGold}
                       alt="RGF Royal Goat Farm Logo"
@@ -3726,10 +3950,14 @@ export default function App() {
                     />
                   </div>
                   <div className="min-w-0">
-                    <h1 className="text-[12.5px] sm:text-[14.5px] font-extrabold tracking-tight text-[#14532d] leading-tight truncate">
+                    <h1
+                      className={`text-[12.5px] sm:text-[14px] font-black tracking-tight leading-tight truncate ${
+                        siteConfig.siteHeadingColor ? 'rgf-dyn-heading' : 'rgf-magic-emerald'
+                      }`}
+                    >
                       {siteConfig.brandName}
                     </h1>
-                    <p className="text-[9.5px] sm:text-[10px] text-[#4b6355] font-semibold mt-0.5 truncate">
+                    <p className="text-[9.5px] rgf-dyn-muted font-semibold truncate">
                       {siteConfig.tagline}
                     </p>
                   </div>
@@ -3740,7 +3968,7 @@ export default function App() {
                     onClick={() => setShowThemePicker(true)}
                     aria-label={t.colorMode}
                     title={t.colorMode}
-                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#14532d] hover:bg-[#edf3ee] transition relative"
+                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] border-b-2 flex items-center justify-center text-[#14532d] hover:bg-[#edf3ee] active:translate-y-[1px] transition relative"
                   >
                     <Palette className="w-3.5 h-3.5" />
                     {themeMode !== 'sage' && (
@@ -3758,14 +3986,14 @@ export default function App() {
                   <button
                     onClick={() => navigateTo('profile')}
                     aria-label={t.my}
-                    className="w-8 h-8 rounded-full bg-[#e4ece6] border border-[#c6d7cb] flex items-center justify-center text-[#14532d] font-bold text-xs hover:bg-[#d6e4da] transition"
+                    className="w-8 h-8 rounded-full bg-[#e4ece6] border border-[#c6d7cb] border-b-2 flex items-center justify-center text-[#14532d] font-bold text-xs hover:bg-[#d6e4da] active:translate-y-[1px] transition"
                   >
                     <User className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setActiveModal('notifications')}
                     aria-label="Notifications"
-                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] flex items-center justify-center text-[#132a1c] hover:bg-[#edf3ee] transition relative"
+                    className="w-8 h-8 rounded-full bg-white border border-[#dce6de] border-b-2 flex items-center justify-center text-[#132a1c] hover:bg-[#edf3ee] active:translate-y-[1px] transition relative"
                   >
                     <Bell className="w-3.5 h-3.5" />
                     <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-red-500" />
@@ -3783,7 +4011,7 @@ export default function App() {
                 />
               )}
 
-              {/* Live Completed Big Tasks Ticker Bar (Auto-rotating + Real Work Records + Expandable Feed) */}
+              {/* Live Completed Big Tasks Ticker Bar */}
               <LiveTaskTicker
                 siteConfig={siteConfig}
                 workRecords={workRecords}
@@ -3793,7 +4021,10 @@ export default function App() {
                 lang={lang}
               />
 
-              {/* Interactive Multi-Slide Hero Goat Farm Slider (Photo Slides + Live Animated Goat Grazing Video & Voice -> Opens Income Plans) */}
+              {/* Admin-Controlled Dynamic Live Text Banner */}
+              <DynamicAdminTextBar siteConfig={siteConfig} />
+
+              {/* Compact Interactive Multi-Slide Hero Goat Farm Slider */}
               <HeroFarmSlider
                 siteConfig={siteConfig}
                 onOpenIncomePlans={(tab) => {
@@ -3802,20 +4033,20 @@ export default function App() {
                 }}
               />
 
-              {/* 2D Tactile Total Livestock Value & Daily Tasks Cards */}
-              <div className="mx-3.5 grid grid-cols-2 gap-2.5">
+              {/* Crisp Non-Truncated 3D Stat Cards */}
+              <div className="mx-3.5 grid grid-cols-2 gap-2">
                 <button
                   onClick={() => navigateTo('ranch')}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f4fbf6] border border-[#c5e2cb] border-b-[4px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl p-3 flex items-center gap-2.5 text-left shadow-xs transition-all duration-150 group"
+                  className="rgf-stat-3d rgf-tile-3d relative overflow-hidden bg-gradient-to-b from-white via-[#f3fcf6] to-[#e3f7ea] border border-[#86efac] border-b-[4px] border-b-[#16a34a] rounded-2xl px-2.5 py-2 flex items-center gap-2 text-left group"
                 >
-                  <span className="shrink-0 transition-transform duration-200 group-hover:scale-105">
-                    <StatVault2DIcon className="w-12 h-12" />
+                  <span className="shrink-0 w-10 h-10 flex items-center justify-center rgf-icon-bob">
+                    <StatVault2DIcon className="w-10 h-10" />
                   </span>
-                  <div className="min-w-0">
-                    <span className="text-[10px] text-[#4b6355] font-bold block truncate">
-                      {t.totalGoatAssets}
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[9.5px] text-[#356347] font-extrabold block leading-tight">
+                      {tr(lang, 'Goat Assets', 'Aset Kambing')}
                     </span>
-                    <span className="text-[14.5px] font-extrabold text-[#132a1c] tabular-nums block mt-0.5 truncate">
+                    <span className="text-[13.5px] sm:text-[14.5px] font-black text-[#0f3d21] tabular-nums block leading-tight mt-0.5 whitespace-nowrap">
                       RM {livestockValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -3823,73 +4054,80 @@ export default function App() {
 
                 <button
                   onClick={() => navigateTo('tasks')}
-                  className="relative overflow-hidden bg-gradient-to-b from-white to-[#f4fbf6] border border-[#c5e2cb] border-b-[4px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl p-3 flex items-center gap-2.5 text-left shadow-xs transition-all duration-150 group"
+                  className="rgf-stat-3d rgf-tile-3d relative overflow-hidden bg-gradient-to-b from-white via-[#fffdf2] to-[#fef3c7] border border-[#fcd34d] border-b-[4px] border-b-[#d97706] rounded-2xl px-2.5 py-2 flex items-center gap-2 text-left group"
                 >
-                  <span className="shrink-0 transition-transform duration-200 group-hover:scale-105">
-                    <StatClipboard2DIcon active={canProcessPlanWork} className="w-12 h-12" />
+                  <span className="shrink-0 w-10 h-10 flex items-center justify-center rgf-icon-bob-delay-1">
+                    <StatClipboard2DIcon active={canProcessPlanWork} className="w-10 h-10" />
                   </span>
-                  <div className="min-w-0">
-                    <span className="text-[10px] text-[#4b6355] font-bold block truncate">
-                      {t.dailyGoatTasks}
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[9.5px] text-[#78350f] font-extrabold block leading-tight">
+                      {tr(lang, 'Daily Tasks', 'Tugas Harian')}
                     </span>
                     <span
-                      className={`text-[13.5px] font-extrabold tabular-nums block mt-0.5 truncate ${
+                      className={`text-[13px] sm:text-[14px] font-black tabular-nums block leading-tight mt-0.5 whitespace-nowrap ${
                         canProcessPlanWork ? 'text-[#14532d]' : 'text-[#b45309]'
                       }`}
                     >
                       {canProcessPlanWork
-                        ? `${feedingRoundsDone} / ${maxFeedingRounds} ${t.complete}`
-                        : t.planRequired}
+                        ? `${feedingRoundsDone} / ${maxFeedingRounds} ${tr(lang, 'Done', 'Siap')}`
+                        : tr(lang, 'Locked', 'Terkunci')}
                     </span>
                   </div>
                 </button>
               </div>
 
-              {/* Quick Action Cards (Deposit & Withdraw First, 3x3 Animated 2D Grid) */}
-              <div className="mx-3.5 grid grid-cols-3 gap-2.5">
+              {/* Unique 3D Jewel-Colored Quick Action Menu Grid (Visible Right Above the Fold!) */}
+              <div className="mx-3.5 grid grid-cols-3 gap-2">
                 <button
                   onClick={() => openDepositFlow()}
-                  className="relative overflow-hidden bg-gradient-to-b from-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '30ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#ecfdf5] via-[#d1fae5] to-[#86efac] border border-[#4ade80] border-b-[4px] border-b-[#059669] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <span className="h-[72px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="absolute inset-y-0 w-10 bg-white/35 rgf-sheen-fast pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob group-hover:scale-110 transition-transform">
                     <QuickActionIcon type="deposit" />
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
+                  <span className="relative text-[11px] font-black text-[#064e3b] mt-0.5 leading-tight">
                     {t.deposit}
                   </span>
-                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'Top-Up RM Wallet', 'Tambah Nilai RM')}
+                  <span className="relative text-[9px] text-[#047857] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Top-Up RM', 'Tambah RM')}
                   </span>
                 </button>
 
                 <button
                   onClick={openWithdrawFlow}
-                  className="relative overflow-hidden bg-gradient-to-b from-[#fffbeb] to-[#fef3c7] border border-[#fcd34d] border-b-[3px] hover:border-[#f59e0b] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-2 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '75ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#fffbeb] via-[#fef3c7] to-[#fcd34d] border border-[#fbbf24] border-b-[4px] border-b-[#d97706] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <span className="h-[72px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob-delay-1 group-hover:scale-110 transition-transform">
                     <QuickActionIcon type="withdraw" />
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#92400e] mt-1 leading-tight">
+                  <span className="relative text-[11px] font-black text-[#78350f] mt-0.5 leading-tight">
                     {t.withdraw}
                   </span>
-                  <span className="text-[9.5px] text-[#b45309] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'Cash Out Payout', 'Tarik Keluar Tunai')}
+                  <span className="relative text-[9px] text-[#92400e] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Cash Out', 'Tarik Tunai')}
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveModal('checkin')}
-                  className="relative overflow-hidden bg-gradient-to-b from-[#fefce8] via-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#eab308] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '120ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#fefce8] via-[#dcfce7] to-[#fde047]/80 border border-[#eab308] border-b-[4px] border-b-[#a16207] rounded-2xl py-2 px-1 flex flex-col items-center text-center group"
                 >
-                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="absolute inset-y-0 w-9 bg-white/40 rgf-sheen-fast pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center scale-[0.86] rgf-icon-bob-delay-2 group-hover:scale-95 transition-transform">
                     <QuickActionIcon type="checkin" />
-                    <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
-                  </div>
-                  <span className="text-[11px] font-extrabold text-[#14532d] mt-1 leading-tight">
-                    {tr(lang, 'Daily Try Luck +Job', 'Spin Bertuah +Kerja')}
                   </span>
-                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'My Position & Luck', 'Jawatan & Tuah')}
+                  <span className="relative text-[10.5px] font-black text-[#14532d] mt-0.5 leading-tight">
+                    {tr(lang, 'Spin + Job', 'Spin + Kerja')}
+                  </span>
+                  <span className="relative text-[9px] text-[#713f12] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Luck & Rank', 'Tuah & Pangkat')}
                   </span>
                 </button>
 
@@ -3898,84 +4136,92 @@ export default function App() {
                     setCashCodeFeedback(null);
                     setActiveModal('cashcode');
                   }}
-                  className="relative overflow-hidden bg-gradient-to-b from-[#f0fdf4] to-[#dcfce7] border border-[#86efac] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '165ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#f0fdfa] via-[#ccfbf1] to-[#5eead4] border border-[#2dd4bf] border-b-[4px] border-b-[#0d9488] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="absolute inset-y-0 w-9 bg-white/35 rgf-sheen-fast pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center scale-[0.86] rgf-icon-bob-delay-3 group-hover:scale-95 transition-transform">
                     <CashMoneyLogo2D size="sm" />
-                    <span className="absolute inset-y-0 w-8 bg-white/35 animate-shine-sweep pointer-events-none" />
-                  </div>
-                  <span className="text-[11.5px] font-extrabold text-[#14532d] mt-1 leading-tight">
+                  </span>
+                  <span className="relative text-[11px] font-black text-[#134e4a] mt-0.5 leading-tight">
                     {t.cashCode}
                   </span>
-                  <span className="text-[9.5px] text-[#15803d] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'Redeem Cash Bonus', 'Tebus Bonus Tunai')}
+                  <span className="relative text-[9px] text-[#0f766e] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Redeem Bonus', 'Tebus Bonus')}
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveModal('about')}
-                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '210ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#eff6ff] via-[#dbeafe] to-[#93c5fd] border border-[#60a5fa] border-b-[4px] border-b-[#2563eb] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <div className="relative w-full h-[72px] flex items-center justify-center overflow-hidden animate-float-gentle group-hover:scale-105 transition-transform">
-                    <img
-                      src={LOGOS.darkGreenGold}
-                      alt="RGF About Us"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain scale-[1.14]"
-                    />
-                    <span className="absolute inset-y-0 w-8 bg-white/30 animate-shine-sweep pointer-events-none" />
-                  </div>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob group-hover:scale-110 transition-transform">
+                    <span className="w-11 h-11 rounded-full overflow-hidden border-2 border-[#f59e0b] bg-[#0f3d21] shadow-md flex items-center justify-center">
+                      <img
+                        src={LOGOS.darkGreenGold}
+                        alt="RGF About Us"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover scale-105"
+                      />
+                    </span>
+                  </span>
+                  <span className="relative text-[11px] font-black text-[#1e3a8a] mt-0.5 leading-tight">
                     {t.aboutUs}
                   </span>
-                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'RGF Heritage & Licence', 'Lesen & Profil RGF')}
+                  <span className="relative text-[9px] text-[#1d4ed8] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'RGF Licence', 'Lesen RGF')}
                   </span>
                 </button>
 
                 <button
                   onClick={() => setActiveModal('referral')}
-                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '255ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#eef2ff] via-[#e0e7ff] to-[#a5b4fc] border border-[#818cf8] border-b-[4px] border-b-[#4f46e5] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <span className="transition-transform duration-200 group-hover:scale-105">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob-delay-1 group-hover:scale-110 transition-transform">
                     <QuickActionIcon type="team" />
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
-                    {t.teamReferral}
+                  <span className="relative text-[10.5px] font-black text-[#312e81] mt-0.5 leading-tight">
+                    {tr(lang, 'Team & Ref', 'Pasukan & Ref')}
                   </span>
-                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, 'Referral & Reward', 'Rujukan & Ganjaran')}
+                  <span className="relative text-[9px] text-[#4338ca] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Invite Reward', 'Ganjaran Rujuk')}
                   </span>
                 </button>
 
                 <button
                   onClick={handleDownloadAppClick}
-                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-2.5 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '300ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#ecfeff] via-[#cffafe] to-[#67e8f9] border border-[#22d3ee] border-b-[4px] border-b-[#0891b2] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <div className="relative w-full h-[72px] flex items-center justify-center">
-                    <div className="relative w-[58px] h-[58px] rounded-2xl border-2 border-[#16a34a] bg-white shadow-sm overflow-hidden group-hover:scale-105 transition-transform duration-200">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <div className="relative w-full h-[48px] flex items-center justify-center rgf-icon-bob-delay-2">
+                    <div className="relative w-11 h-11 rounded-xl border-2 border-[#0891b2] bg-white shadow-md overflow-hidden group-hover:scale-110 transition-transform duration-200">
                       <img
                         src="/pwa-192x192.png"
                         alt="Download Our App"
                         className="w-full h-full object-cover"
                       />
-                      <span className="absolute inset-y-0 w-7 bg-white/30 animate-shine-sweep pointer-events-none" />
                     </div>
-                    <span className="absolute bottom-0.5 right-3 w-6 h-6 rounded-full bg-[#16a34a] border-2 border-white text-white flex items-center justify-center shadow-sm">
+                    <span className="absolute -bottom-0.5 right-[22%] w-5 h-5 rounded-full bg-[#16a34a] border-2 border-white text-white flex items-center justify-center shadow-sm">
                       {isInstalled ? (
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
                       ) : (
-                        <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <Download className="w-2.5 h-2.5 stroke-[2.5]" />
                       )}
                     </span>
                   </div>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1 leading-tight">
+                  <span className="relative text-[10.5px] font-black text-[#164e63] mt-0.5 leading-tight">
                     {t.downloadApp}
                   </span>
-                  <span className="text-[9.5px] text-[#15803d] font-bold mt-0.5 leading-tight">
+                  <span className="relative text-[9px] text-[#0e7490] font-bold leading-tight truncate max-w-full">
                     {isInstalled
-                      ? tr(lang, 'PWA Installed ✓', 'App Dipasang ✓')
-                      : tr(lang, 'Install Official PWA', 'Pasang App Rasmi')}
+                      ? tr(lang, 'Installed ✓', 'Dipasang ✓')
+                      : tr(lang, 'Install PWA', 'Pasang App')}
                   </span>
                 </button>
 
@@ -3984,58 +4230,62 @@ export default function App() {
                     handleMarkSupportReadByUser();
                     setActiveModal('help');
                   }}
-                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '345ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#fff1f2] via-[#ffe4e6] to-[#fda4af] border border-[#fb7185] border-b-[4px] border-b-[#e11d48] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
                   {userUnreadSupportCount > 0 && (
-                    <span className="absolute top-2 right-2 bg-[#ef4444] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
+                    <span className="absolute top-1.5 right-1.5 bg-[#be123c] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs z-10">
                       {userUnreadSupportCount}
                     </span>
                   )}
-                  <span className="transition-transform duration-200 group-hover:scale-105">
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob-delay-3 group-hover:scale-110 transition-transform">
                     <QuickActionIcon type="help" />
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
+                  <span className="relative text-[11px] font-black text-[#881337] mt-0.5 leading-tight">
                     {t.helpCenter}
                   </span>
-                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    {tr(lang, '24/7 Live Support', 'Sokongan 24/7')}
+                  <span className="relative text-[9px] text-[#be123c] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, '24/7 Support', 'Sokongan 24/7')}
                   </span>
                 </button>
 
                 <button
                   onClick={() => navigateTo('profile')}
-                  className="relative overflow-hidden bg-gradient-to-br from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 border-b-[3px] hover:border-[#0284c7] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl py-3 px-1.5 flex flex-col items-center text-center shadow-xs transition-all duration-200 group"
+                  style={{ animationDelay: '390ms' }}
+                  className="rgf-tile-3d rgf-tile-enter relative overflow-hidden bg-gradient-to-b from-[#fff7ed] via-[#ffedd5] to-[#fdba74] border border-[#fb923c] border-b-[4px] border-b-[#ea580c] rounded-2xl py-2 px-1.5 flex flex-col items-center text-center group"
                 >
-                  <span className="transition-transform duration-200 group-hover:scale-105">
+                  <span className="absolute inset-x-0 top-0 h-5 bg-white/55 pointer-events-none" />
+                  <span className="relative h-[48px] flex items-center justify-center rgf-icon-bob group-hover:scale-110 transition-transform">
                     <QuickActionIcon type="profile" />
                   </span>
-                  <span className="text-[11.5px] font-extrabold text-[#132a1c] mt-1.5 leading-tight">
-                    My Account
+                  <span className="relative text-[11px] font-black text-[#7c2d12] mt-0.5 leading-tight">
+                    {tr(lang, 'My Account', 'Akaun Saya')}
                   </span>
-                  <span className="text-[9.5px] text-[#3f5949] font-semibold mt-0.5 leading-tight">
-                    Profile &amp; Bind
+                  <span className="relative text-[9px] text-[#c2410c] font-bold leading-tight truncate max-w-full">
+                    {tr(lang, 'Profile & Bind', 'Profil & Paut')}
                   </span>
                 </button>
               </div>
 
-              {/* Explore Working Hall 2D Animated Banner -> Opens Income (Working Hall) */}
+              {/* Explore Working Hall 3D Animated Banner -> Opens Income (Working Hall) */}
               <div
                 onClick={() => navigateTo('income')}
-                className="mx-3.5 bg-gradient-to-r from-white to-[#f2faf4] border border-[#cde0d1] border-b-[3px] hover:border-[#16a34a] hover:-translate-y-0.5 active:translate-y-[2px] active:border-b rounded-2xl overflow-hidden shadow-xs cursor-pointer transition-all duration-200 relative flex items-center min-h-[116px] group"
+                className="rgf-tile-3d mx-3.5 bg-gradient-to-r from-[#f0fdf4] via-white to-[#dcfce7] border border-[#86efac] border-b-[4px] border-b-[#15803d] rounded-2xl overflow-hidden cursor-pointer relative flex items-center min-h-[104px] group"
               >
-                <div className="p-3.5 w-[55%] relative z-10">
-                  <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                <div className="p-3 w-[56%] relative z-10">
+                  <h3 className="text-[13px] font-black text-[#132a1c]">
                     Explore Working Hall
                   </h3>
-                  <p className="text-[10.5px] text-[#5c7264] mt-0.5">
-                    Complete 2D Ranch Tasks &amp; Daily Yields
+                  <p className="text-[10px] text-[#4b6355] mt-0.5 font-semibold">
+                    Complete Ranch Tasks &amp; Daily Yields
                   </p>
-                  <div className="mt-2.5 inline-flex items-center gap-1 border border-[#9dc4a8] border-b-2 bg-[#f7faf7] group-hover:bg-[#14532d] group-hover:text-white group-hover:border-[#14532d] text-[#14532d] font-extrabold text-[10px] px-2.5 py-1.5 rounded-lg transition">
-                    <span>EXPLORE WORKING HALL</span>
+                  <div className="mt-2 inline-flex items-center gap-1 bg-gradient-to-b from-[#22c55e] to-[#15803d] border-b-2 border-[#052e16] text-white font-extrabold text-[10px] px-2.5 py-1.5 rounded-lg shadow-xs transition group-hover:brightness-110">
+                    <span>OPEN WORKING HALL</span>
                     <ArrowRight className="w-3 h-3" />
                   </div>
                 </div>
-                <div className="w-[45%] h-[116px] shrink-0 bg-[#dcfce7] flex items-center justify-center relative overflow-hidden">
+                <div className="w-[44%] h-[104px] shrink-0 bg-[#dcfce7] flex items-center justify-center relative overflow-hidden">
                   <WorkingHallIsometricIllustration className="w-full h-full group-hover:scale-105 transition-transform duration-300" />
                 </div>
               </div>
@@ -4058,11 +4308,12 @@ export default function App() {
                     <ArrowLeft className="w-5 h-5" />
                   </button>
                   <div>
-                    <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
-                      Goat Feeding Work • Suapan
+                    <h2 className="text-[15px] font-extrabold rgf-dyn-heading leading-tight">
+                      {siteConfig.dailyTaskTitle || 'Goat Feeding Work • Suapan'}
                     </h2>
-                    <p className="text-[11px] text-[#5c7264]">
-                      Feed Royal Goat Farm units to earn daily returns
+                    <p className="text-[11px] rgf-dyn-muted">
+                      {siteConfig.dailyTaskSubtitle ||
+                        'Feed Royal Goat Farm units with our specialist crew to earn daily returns'}
                     </p>
                   </div>
                 </div>
@@ -4070,11 +4321,61 @@ export default function App() {
                   src={LOGOS.cleanSeal}
                   alt="RGF"
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full border border-[#dce6de] object-cover"
+                  className="w-8 h-8 rounded-full border border-[#dce6de] object-cover shrink-0"
                 />
               </div>
 
+              <DynamicAdminTextBar siteConfig={siteConfig} />
+
               <div className="px-4 space-y-4">
+                {/* Daily Task 3D Specialist Character Crew */}
+                <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 space-y-2.5 shadow-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11.5px] font-extrabold rgf-dyn-heading flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 rgf-dyn-accent" />
+                      Royal Farm Daily Task Crew
+                    </p>
+                    <span className="text-[10px] font-bold rgf-dyn-accent">
+                      3 Roles Active
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {TASK_ROLE_META.map((member, mIdx) => {
+                      const isCrewActive =
+                        canProcessPlanWork &&
+                        feedingRoundsDone < maxFeedingRounds &&
+                        feedingRoundsDone % TASK_ROLE_META.length === mIdx;
+                      return (
+                        <div
+                          key={member.id}
+                          className={`rounded-xl border p-1.5 flex flex-col items-center text-center gap-1 transition ${
+                            isCrewActive
+                              ? 'bg-[#edf9f0] border-[#16a34a] shadow-xs'
+                              : 'bg-[#f7f9f5] border-[#dce6de]'
+                          }`}
+                        >
+                          <div
+                            className={`rgf-char-frame w-14 h-14 rounded-xl p-[2.5px] bg-gradient-to-br ${member.ringGradient} ${
+                              isCrewActive ? 'rgf-icon-bob' : ''
+                            }`}
+                          >
+                            <img
+                              src={member.avatar}
+                              alt={member.roleLabel}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full rounded-[9px] object-cover object-top bg-white"
+                            />
+                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[8.5px] font-black leading-none whitespace-nowrap ${member.badgeClass}`}
+                          >
+                            {member.roleLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
                 {/* Feeding Task Main Card with Animated Real Goat Herd Showcase */}
                 <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs">
                   <RealGoatHerdShowcase
@@ -4162,20 +4463,13 @@ export default function App() {
                   const activePage = Math.min(totalPages - 1, Math.max(0, taskQueuePage || defaultPage));
                   const startIdx = activePage * pageSize;
                   const endIdx = Math.min(maxFeedingRounds, startIdx + pageSize);
-                  const paddockImgs = [
-                    LOGOS.goatFarmWide,
-                    LOGOS.rgfSilhouettes,
-                    LOGOS.emeraldMeadowCrest,
-                    LOGOS.sunsetBarnCrest,
-                    LOGOS.goldLaurelBadge
-                  ];
                   return (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-[13px] font-extrabold text-[#132a1c]">
+                        <h3 className="text-[13px] font-extrabold rgf-dyn-heading">
                           Today&apos;s Task Queue ({Math.min(feedingRoundsDone, maxFeedingRounds)} / {maxFeedingRounds})
                         </h3>
-                        <span className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
+                        <span className="text-[10.5px] font-bold rgf-dyn-accent tabular-nums">
                           Earned: RM {todayTaskIncome.toFixed(2)}
                         </span>
                       </div>
@@ -4212,7 +4506,7 @@ export default function App() {
                           const taskNum = idx + 1;
                           const isDone = idx < feedingRoundsDone;
                           const isCurrent = idx === feedingRoundsDone;
-                          const thumb = paddockImgs[idx % paddockImgs.length];
+                          const specialist = TASK_ROLE_META[idx % TASK_ROLE_META.length];
                           return (
                             <div
                               key={`plan-task-${taskNum}`}
@@ -4221,25 +4515,36 @@ export default function App() {
                                   ? 'bg-[#edf9f0] border-[#86efac]'
                                   : isCurrent
                                   ? 'bg-white border-[#16a34a] ring-1 ring-[#16a34a]/25 shadow-xs'
-                                  : 'bg-white/75 border-[#dce6de] opacity-85'
+                                  : 'bg-white/80 border-[#dce6de] opacity-90'
                               }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-11 h-11 rounded-xl overflow-hidden border border-[#cde0d1] shrink-0 bg-[#f7faf7]">
+                                <div
+                                  className={`rgf-char-frame w-12 h-12 rounded-xl p-[2px] bg-gradient-to-br shrink-0 ${specialist.ringGradient}`}
+                                >
                                   <img
-                                    src={thumb}
-                                    alt={`Task ${taskNum}`}
+                                    src={specialist.avatar}
+                                    alt={specialist.roleLabel}
                                     referrerPolicy="no-referrer"
-                                    className={`w-full h-full object-cover ${isCurrent ? 'animate-herd-breath' : ''}`}
+                                    className={`w-full h-full rounded-[9px] object-cover object-top bg-white ${
+                                      isCurrent ? 'animate-herd-breath' : ''
+                                    }`}
                                   />
                                 </div>
-                                <div className="min-w-0">
-                                  <p className="text-[12px] font-extrabold text-[#132a1c] truncate">
-                                    Goat Feeding Task #{taskNum}
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="text-[12px] font-extrabold rgf-dyn-heading truncate">
+                                    {specialist.taskTitle} #{taskNum}
                                   </p>
-                                  <p className="text-[10.5px] font-bold text-[#15803d] tabular-nums">
-                                    Reward: +RM {activeTaskReward.toFixed(2)} to Wallet
-                                  </p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={`px-1.5 py-[1px] rounded border text-[8.5px] font-black leading-tight ${specialist.badgeClass}`}
+                                    >
+                                      {specialist.roleLabel}
+                                    </span>
+                                    <span className="text-[10.5px] font-bold rgf-dyn-accent tabular-nums">
+                                      +RM {activeTaskReward.toFixed(2)}
+                                    </span>
+                                  </div>
                                 </div>
                               </div>
 
@@ -4366,148 +4671,191 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <>
-                {/* Circular RGF Crowned Goat Farm Logo + Animated Ring */}
-                <div className="flex flex-col items-center">
-                  <div className="relative w-32 h-32 flex items-center justify-center">
-                    <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 120 120">
-                      <circle cx="60" cy="60" r="56" fill="none" stroke="#dce8df" strokeWidth="5" />
-                      <circle
-                        cx="60"
-                        cy="60"
-                        r="56"
-                        fill="none"
-                        stroke="#16a34a"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray={352}
-                        strokeDashoffset={352 - (352 * (processingDone ? 100 : processingStep * 25)) / 100}
-                        className="transition-all duration-500"
-                      />
-                    </svg>
-                    <div className="w-26 h-26 rounded-full overflow-hidden border-2 border-white shadow-sm bg-[#edf6ef]">
-                      <img
-                        src={
-                          processingDone || processingStep >= 4
-                            ? LOGOS.goldLaurelBadge
-                            : processingStep === 3
-                            ? LOGOS.royalBlueCrest
-                            : processingStep === 2
-                            ? LOGOS.goatFarmWide
-                            : LOGOS.rgfSilhouettes
-                        }
-                        alt="RGF Royal Goat Farm Processing"
-                        referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover object-top transition-all duration-500 ${
-                          processingDone ? '' : 'animate-ken-burns'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                  <h3 className="text-[17px] font-extrabold text-[#132a1c] mt-3">
-                    {processingDone ? 'Goat Feeding Task Verified!' : 'Processing Feeding Task...'}
-                  </h3>
-                </div>
-
-                {/* Vertical 4-Step Progress Timeline with Animated Goat Logos (1 to 4) */}
-                <div className="relative space-y-3">
-                  <div className="absolute left-[26px] top-6 bottom-6 w-[2px] bg-[#16a34a]/25" />
-
-                  {[
-                    { step: 1 as const, title: 'Feed Preparation', sub: 'Kemajuan 25% · Fresh grass & feed mix' },
-                    { step: 2 as const, title: 'Royal Goat Feeding', sub: 'Kemajuan 50% · Goats grazing & chewing' },
-                    { step: 3 as const, title: 'Health & Milk Log', sub: 'Kemajuan 75% · Dairy & health check' },
+                  (() => {
+                  const taskSteps: Array<{
+                    step: TaskAnimStep;
+                    title: string;
+                    sub: string;
+                    liveCaption: string;
+                    activeBg: string;
+                    activeBorder: string;
+                    badgeBg: string;
+                    ringColor: string;
+                  }> = [
                     {
-                      step: 4 as const,
+                      step: 1,
+                      title: 'Feed Preparation',
+                      sub: 'Kemajuan 25% · Fresh grass & feed mix',
+                      liveCaption: 'Fresh green grass & golden hay dropping into the wooden feed trough',
+                      activeBg: 'bg-gradient-to-r from-[#ecfdf5] via-[#f0fdf4] to-[#ffffff]',
+                      activeBorder: 'border-[#16a34a]',
+                      badgeBg: 'bg-[#16a34a]',
+                      ringColor: 'ring-[#16a34a]/20'
+                    },
+                    {
+                      step: 2,
+                      title: 'Royal Goat Feeding',
+                      sub: 'Kemajuan 50% · Goats grazing & chewing',
+                      liveCaption: 'Royal goats happily grazing, chewing fresh grass & wagging their tails',
+                      activeBg: 'bg-gradient-to-r from-[#eff6ff] via-[#ecfdf5] to-[#ffffff]',
+                      activeBorder: 'border-[#0284c7]',
+                      badgeBg: 'bg-[#0284c7]',
+                      ringColor: 'ring-[#0284c7]/20'
+                    },
+                    {
+                      step: 3,
+                      title: 'Health & Milk Log',
+                      sub: 'Kemajuan 75% · Dairy & health check',
+                      liveCaption: 'Live heartbeat health check passed & foaming fresh milk pail filling up',
+                      activeBg: 'bg-gradient-to-r from-[#eef2ff] via-[#f0f9ff] to-[#ffffff]',
+                      activeBorder: 'border-[#4f46e5]',
+                      badgeBg: 'bg-[#4f46e5]',
+                      ringColor: 'ring-[#4f46e5]/20'
+                    },
+                    {
+                      step: 4,
                       title: 'Task Verified & Reward Disbursed',
-                      sub: `Kemajuan 100% · RM ${activeTaskReward.toFixed(2)} credited`
+                      sub: `Kemajuan 100% · RM ${activeTaskReward.toFixed(2)} credited`,
+                      liveCaption: `All feeding steps completed! RM ${activeTaskReward.toFixed(2)} sent to your wallet`,
+                      activeBg: 'bg-gradient-to-r from-[#fefce8] via-[#ecfdf5] to-[#ffffff]',
+                      activeBorder: 'border-[#d97706]',
+                      badgeBg: 'bg-[#d97706]',
+                      ringColor: 'ring-[#facc15]/30'
                     }
-                  ].map((item) => {
-                    const completed = processingDone || processingStep > item.step;
-                    const active = !processingDone && processingStep === item.step;
-                    return (
-                      <div
-                        key={item.step}
-                        className={`relative flex items-center justify-between gap-3 rounded-2xl p-2 border transition-all duration-300 ${
-                          active
-                            ? 'bg-[#edf9f0] border-[#16a34a] shadow-xs scale-[1.01]'
-                            : completed
-                            ? 'bg-white border-[#cfe3d3]'
-                            : 'bg-white/60 border-transparent'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="relative z-10 shrink-0">
-                            <ProcessStepGoatIcon
-                              step={item.step}
-                              active={active}
-                              completed={completed}
-                            />
-                            <span
-                              className={`absolute -top-1 -left-1 w-5 h-5 rounded-full text-[10px] font-extrabold flex items-center justify-center border border-white shadow-2xs ${
-                                completed || active
-                                  ? 'bg-[#16a34a] text-white'
-                                  : 'bg-[#cbd5e1] text-[#334155]'
+                  ];
+
+                  const stageStep = (
+                    processingDone ? 4 : Math.min(4, Math.max(1, processingStep || 1))
+                  ) as TaskAnimStep;
+                  const currentStageMeta = taskSteps[stageStep - 1];
+                  const stagePct = processingDone ? 100 : stageStep * 25;
+
+                  return (
+                    <>
+                      {/* Widescreen Task Text → Live Animated Goat Video Stage */}
+                      <AnimatedTaskLiveStage
+                        step={stageStep}
+                        done={processingDone}
+                        rewardAmount={activeTaskReward}
+                        title={currentStageMeta.title}
+                        subtitle={currentStageMeta.liveCaption}
+                        progressPct={stagePct}
+                      />
+
+                      {/* Vertical 4-Step Progress Timeline with Matching Live Animated Goat Scenes */}
+                      <div className="relative space-y-3">
+                        <div className="absolute left-[38px] top-8 bottom-8 w-[3px] rounded-full bg-gradient-to-b from-[#22c55e]/40 via-[#38bdf8]/40 to-[#eab308]/50" />
+
+                        {taskSteps.map((item) => {
+                          const completed = processingDone || processingStep > item.step;
+                          const active = !processingDone && stageStep === item.step;
+                          return (
+                            <div
+                              key={item.step}
+                              className={`relative flex items-center justify-between gap-3 rounded-2xl p-2 border-2 transition-all duration-300 ${
+                                active
+                                  ? `${item.activeBg} ${item.activeBorder} shadow-md scale-[1.015] ring-2 ${item.ringColor}`
+                                  : completed
+                                  ? 'bg-white border-[#bbf7d0] shadow-xs'
+                                  : 'bg-white/75 border-[#e2ece5]'
                               }`}
                             >
-                              {item.step}
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <div className="relative z-10 shrink-0">
+                                  <AnimatedTaskStepIcon
+                                    step={item.step}
+                                    active={active}
+                                    completed={completed}
+                                  />
+                                  <span
+                                    className={`absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center border-2 border-white shadow-sm ${
+                                      active
+                                        ? `${item.badgeBg} text-white`
+                                        : completed
+                                        ? 'bg-[#16a34a] text-white'
+                                        : 'bg-[#cbd5e1] text-[#334155]'
+                                    }`}
+                                  >
+                                    {item.step}
+                                  </span>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className={`text-[13px] font-extrabold leading-tight ${
+                                      active
+                                        ? 'rgf-magic-emerald'
+                                        : completed
+                                        ? 'text-[#132a1c]'
+                                        : 'text-[#475569]'
+                                    }`}
+                                  >
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[11px] text-[#4b6355] mt-0.5 leading-snug">
+                                    {item.sub}
+                                  </p>
+                                  {active && (
+                                    <span className="inline-flex items-center gap-1 mt-1 text-[9.5px] font-extrabold text-[#15803d]">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#16a34a] animate-ping" />
+                                      Live action running...
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div
+                                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                                  completed
+                                    ? 'bg-gradient-to-br from-[#22c55e] to-[#15803d] text-white ring-4 ring-[#16a34a]/15 shadow-xs'
+                                    : active
+                                    ? `border-2 ${item.activeBorder} text-[#16a34a] animate-pulse bg-white`
+                                    : 'border border-[#cbd9cf] text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Success / Berjaya Badge + Wallet Credit Box */}
+                      {processingDone ? (
+                        <div className="space-y-3 pt-1">
+                          <div className="flex justify-center">
+                            <span className="bg-gradient-to-r from-[#ecfdf5] via-[#fef9c3] to-[#ecfdf5] border-2 border-[#86efac] shadow-sm text-[#14532d] text-xs font-black px-5 py-1.5 rounded-xl">
+                              Success / Berjaya
                             </span>
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-bold text-[#132a1c] leading-tight">
-                              {item.title}
+
+                          <div className="bg-gradient-to-b from-white via-[#ecfdf5] to-[#bbf7d0] border border-[#4ade80] border-b-[4px] border-b-[#16a34a] rounded-2xl px-4 py-3.5 flex items-center gap-3 text-[#064e3b] shadow-sm">
+                            <div className="w-9 h-9 rounded-xl bg-gradient-to-b from-[#fef9c3] to-[#fde68a] border border-[#fbbf24] border-b-2 border-b-[#d97706] text-[#78350f] flex items-center justify-center shrink-0 shadow-xs">
+                              <Wallet className="w-4.5 h-4.5" />
+                            </div>
+                            <p className="text-[12.5px] font-bold leading-snug">
+                              Earning{' '}
+                              <strong className="font-black text-[14px] text-[#15803d]">
+                                RM {activeTaskReward.toFixed(2)}
+                              </strong>{' '}
+                              credited to wallet
                             </p>
-                            <p className="text-[11px] text-[#5c7264] mt-0.5 truncate">{item.sub}</p>
                           </div>
+
+                          <button
+                            onClick={() => navigateTo('tasks')}
+                            className="w-full bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] hover:brightness-105 border border-[#4ade80] border-b-[4px] border-b-[#16a34a] active:border-b active:translate-y-[2px] text-[#064e3b] font-black text-xs py-3.5 rounded-2xl transition-all shadow-sm"
+                          >
+                            Back to Feeding Work
+                          </button>
                         </div>
-
-                        <div
-                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-all ${
-                            completed
-                              ? 'bg-[#16a34a] text-white ring-4 ring-[#16a34a]/15'
-                              : active
-                              ? 'border-2 border-[#16a34a] text-[#16a34a] animate-pulse'
-                              : 'border border-[#cbd9cf] text-transparent'
-                          }`}
-                        >
-                          <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <div className="bg-gradient-to-r from-[#ecfdf5] via-[#eff6ff] to-[#ecfdf5] border border-[#bbf7d0] rounded-2xl px-4 py-3 text-center text-xs text-[#0f5132] font-bold">
+                          Live verifying RGF goat feed intake &amp; dairy telemetry...
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Success / Berjaya Badge + Wallet Credit Box */}
-                {processingDone ? (
-                  <div className="space-y-3 pt-1">
-                    <div className="flex justify-center">
-                      <span className="bg-white border border-[#cfe3d3] shadow-sm text-[#14532d] text-xs font-extrabold px-4 py-1.5 rounded-lg">
-                        Success / Berjaya
-                      </span>
-                    </div>
-
-                    <div className="bg-[#eaf4ec] border border-[#cfe3d3] rounded-xl px-4 py-3 flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-[#14532d] text-white flex items-center justify-center shrink-0">
-                        <Wallet className="w-4 h-4" />
-                      </div>
-                      <p className="text-[12.5px] font-semibold text-[#132a1c]">
-                        Earning <strong className="font-extrabold">RM {activeTaskReward.toFixed(2)}</strong> credited to wallet
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => navigateTo('tasks')}
-                      className="w-full bg-[#14532d] hover:bg-[#166534] border-b-[3px] border-[#052e16] active:border-b active:translate-y-[2px] text-white font-extrabold text-xs py-3 rounded-xl transition-all"
-                    >
-                      Back to Feeding Work
-                    </button>
-                  </div>
-                ) : (
-                  <div className="bg-[#edf4ee] border border-[#dce6de] rounded-xl px-4 py-3 text-center text-xs text-[#4b6355] font-medium">
-                    Verifying RGF goat feed intake &amp; dairy telemetry...
-                  </div>
-                )}
-                  </>
+                      )}
+                    </>
+                  );
+                })()
                 )}
               </div>
             </div>
@@ -4529,11 +4877,15 @@ export default function App() {
                     <ArrowLeft className="w-5 h-5" />
                   </button>
                   <div>
-                    <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
+                    <h2
+                      className={`text-[15.5px] font-black leading-tight ${
+                        siteConfig.siteHeadingColor ? 'rgf-dyn-heading' : 'rgf-magic-emerald'
+                      }`}
+                    >
                       Income &amp; Plan Tasks
                     </h2>
-                    <p className="text-[11px] text-[#5c7264]">
-                      Wallet: RM {walletBalance.toFixed(2)} • Tap plan to view or auto-buy
+                    <p className="text-[11px] rgf-dyn-muted font-semibold">
+                      Wallet: RM {walletBalance.toFixed(2)} • Tap any plan to view or auto-buy
                     </p>
                   </div>
                 </div>
@@ -4541,55 +4893,76 @@ export default function App() {
                   src={LOGOS.darkGreenGold}
                   alt="RGF"
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full border border-[#dce6de] object-cover"
+                  className="w-8 h-8 rounded-full border-2 border-[#facc15] object-cover shadow-xs"
                 />
               </div>
 
               <div className="px-4 space-y-3.5">
-                {/* BANNER 1 (ABOVE PLAN CARDS): RG Digital Farm Story & Dairy Plans Banner */}
-                <div className="relative rounded-2xl overflow-hidden border border-[#166534]/50 shadow-sm bg-[#0f3d21]">
-                  <div className="relative h-32 w-full">
+                {/* BANNER 1: RG Digital Farm Story & Dairy Plans Banner (Bright & Crystal Clear) */}
+                <div className="relative rounded-3xl overflow-hidden border border-[#4ade80] border-b-[4px] border-b-[#16a34a] shadow-sm bg-white">
+                  <div className="relative h-40 w-full">
                     <img
                       src={LOGOS.digitalFarmPanorama}
                       alt="RGF Digital Farm Plans Banner"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/92 via-[#052e16]/40 to-transparent" />
-                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
-                      <div className="min-w-0">
-                        <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
-                          RG DIGITAL GOAT FARM PLANS
-                        </span>
-                        <h3 className="text-sm font-extrabold leading-tight truncate">
+                    <span className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-gradient-to-b from-[#fef9c3] to-[#fde047] border border-[#f59e0b] text-[#78350f] text-[9px] font-black shadow-sm">
+                      ★ OFFICIAL 2026 PLANS
+                    </span>
+                    <div className="absolute bottom-2.5 left-2.5 right-2.5 rounded-2xl bg-white/92 backdrop-blur-xs border border-[#86efac] px-3 py-2 flex items-center justify-between gap-2 shadow-sm">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[13px] font-black leading-snug text-[#065f46]">
                           R-Level &amp; Breeding Packages · Daily Yield
                         </h3>
+                        <p className="text-[10px] text-[#3f5949] font-semibold leading-snug">
+                          Bright color-coded farm plans · 365-day contract &amp; verified daily payouts
+                        </p>
                       </div>
                       <img
                         src={LOGOS.darkGreenGold}
                         alt="RGF Seal"
                         referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-full object-cover border-2 border-[#facc15] shrink-0 animate-float-gentle"
+                        className="w-9 h-9 rounded-full object-cover border-2 border-[#facc15] shrink-0 animate-float-gentle shadow-xs"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* 2D Segmented Toggle: R-Level Plan Tasks | Breeding Flock Plans */}
-                <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-2 gap-1.5">
+                {/* BANNER 2: Bright Glossy Pastel 3-Color Highlight Strip */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-white via-[#ecfdf5] to-[#bbf7d0] border border-[#4ade80] border-b-[3.5px] border-b-[#16a34a] px-2 py-2.5 text-[#065f46] shadow-2xs">
+                    <span className="rgf-sheen-fast" aria-hidden="true" />
+                    <strong className="relative text-[11.5px] font-black block leading-tight">Daily Yield</strong>
+                    <span className="relative text-[9.5px] font-bold text-[#15803d]">Instant Wallet</span>
+                  </div>
+                  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-white via-[#eff6ff] to-[#bfdbfe] border border-[#60a5fa] border-b-[3.5px] border-b-[#2563eb] px-2 py-2.5 text-[#1e3a8a] shadow-2xs">
+                    <span className="rgf-sheen-fast" aria-hidden="true" />
+                    <strong className="relative text-[11.5px] font-black block leading-tight">365-Day</strong>
+                    <span className="relative text-[9.5px] font-bold text-[#1d4ed8]">Paid Validity</span>
+                  </div>
+                  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-b from-white via-[#fefce8] to-[#fde68a] border border-[#fbbf24] border-b-[3.5px] border-b-[#d97706] px-2 py-2.5 text-[#78350f] shadow-2xs">
+                    <span className="rgf-sheen-fast" aria-hidden="true" />
+                    <strong className="relative text-[11.5px] font-black block leading-tight">+1 VIP Spin</strong>
+                    <span className="relative text-[9.5px] font-bold text-[#b45309]">Per Paid Plan</span>
+                  </div>
+                </div>
+
+                {/* Bright Pastel 3D Segmented Toggle: R-Level Plan Tasks | Breeding Flock Plans */}
+                <div className="bg-white border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-2 gap-1.5 shadow-2xs">
                   <button
                     onClick={() => {
                       setIncomeTab('dairy');
                       const first = tiers.find((t) => t.enabled && t.category === 'dairy');
                       if (first) setSelectedTierId(first.id);
                     }}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
+                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border border-b-[3.5px] active:border-b active:translate-y-[1px] ${
                       incomeTab === 'dairy'
-                        ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
-                        : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
+                        ? 'bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border-[#4ade80] border-b-[#16a34a] text-[#065f46] shadow-xs'
+                        : 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569] hover:bg-[#f0fdf4]'
                     }`}
                   >
-                    R-Level Plans (Intern–R9)
+                    R-Level Plans (Intern–R6)
                   </button>
                   <button
                     onClick={() => {
@@ -4597,10 +4970,10 @@ export default function App() {
                       const first = tiers.find((t) => t.enabled && t.category === 'breeding');
                       if (first) setSelectedTierId(first.id);
                     }}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[1px] ${
+                    className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border border-b-[3.5px] active:border-b active:translate-y-[1px] ${
                       incomeTab === 'breeding'
-                        ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
-                        : 'bg-white/70 border-[#cde0d1] text-[#3f5949] hover:text-[#132a1c]'
+                        ? 'bg-gradient-to-b from-white via-[#f5f3ff] to-[#ddd6fe] border-[#a78bfa] border-b-[#7c3aed] text-[#4c1d95] shadow-xs'
+                        : 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569] hover:bg-[#f5f3ff]'
                     }`}
                   >
                     Breeding Flock (G1–G3)
@@ -4608,33 +4981,33 @@ export default function App() {
                 </div>
 
                 {/* Active Summary Card */}
-                <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[12px] text-[#4b6355]">
-                      Active: <strong className="text-[#132a1c]">{activePlanName}</strong>
+                <div className="bg-gradient-to-b from-white via-[#f0fdf4] to-[#e0f2fe]/60 border border-[#86efac] border-b-[3px] border-b-[#22c55e] rounded-2xl p-3.5 shadow-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[12px] rgf-dyn-muted truncate">
+                      Active: <strong className="rgf-dyn-heading">{activePlanName}</strong>
                     </p>
                     <button
                       type="button"
                       onClick={() => navigateTo('ranch')}
-                      className="text-[10.5px] font-extrabold text-[#15803d] bg-[#edf6ef] px-2.5 py-1 rounded-lg border border-[#cde0d1] shrink-0"
+                      className="text-[10.5px] font-extrabold text-[#1e3a8a] bg-gradient-to-b from-white via-[#eff6ff] to-[#bfdbfe] border border-[#60a5fa] border-b-[2.5px] border-b-[#2563eb] px-2.5 py-1 rounded-xl shrink-0"
                     >
                       Income Table →
                     </button>
                   </div>
-                  <p className="text-[12px] text-[#4b6355]">
-                    Active Stock: <strong className="text-[#132a1c]">{activeStockText}</strong>
+                  <p className="text-[12px] rgf-dyn-muted">
+                    Active Stock: <strong className="rgf-dyn-heading">{activeStockText}</strong>
                   </p>
                   <div className="flex items-center justify-between pt-0.5">
-                    <p className="text-[12px] text-[#4b6355] tabular-nums">
-                      Daily Income: <strong className="text-[#15803d]">RM {dailyReturnAmount.toFixed(2)}</strong>
+                    <p className="text-[12px] rgf-dyn-muted tabular-nums">
+                      Daily Income: <strong className="rgf-dyn-accent">RM {dailyReturnAmount.toFixed(2)}</strong>
                     </p>
-                    <p className="text-[11px] text-[#4b6355] tabular-nums">
-                      Daily Tasks: <strong className="text-[#132a1c]">{maxFeedingRounds} Tasks</strong>
+                    <p className="text-[11px] rgf-dyn-muted tabular-nums">
+                      Daily Tasks: <strong className="rgf-dyn-heading">{maxFeedingRounds} Tasks</strong>
                     </p>
                   </div>
                 </div>
 
-                {/* Unique Plan Package Cards with Continuous Logo Motion */}
+                {/* Unique Color, Shape & Motion Plan Cards */}
                 <div className="space-y-3.5">
                   {visibleTiers.map((tier, idx) => {
                     const isSelected = selectedTier?.id === tier.id;
@@ -4643,75 +5016,142 @@ export default function App() {
                     const canAfford = !isLocked && walletBalance >= tier.minAmount && tier.minAmount > 0;
                     const dailyIncome = Number((tier.maxRounds * tier.taskReward).toFixed(2));
                     const monthlyIncome = Number((dailyIncome * 30).toFixed(0));
-                    const isGoldTier =
-                      tier.featured ||
-                      tier.category === 'breeding' ||
-                      ['R5', 'R6', 'R7', 'R8', 'R9', 'G1', 'G2', 'G3'].includes(
-                        tier.levelCode || ''
-                      );
+                    const planThemeMap: Record<
+                      string,
+                      {
+                        card: string;
+                        header: string;
+                        badge: string;
+                        halo: string;
+                        shape: string;
+                      }
+                    > = {
+                      intern: {
+                        card: 'from-white via-[#f0fdfa] to-[#ccfbf1] border-[#2dd4bf] border-b-[#0d9488]',
+                        header: 'from-[#ccfbf1] via-[#f0fdfa] to-white text-[#115e59] border-[#5eead4]',
+                        badge: 'bg-white text-[#0f766e] border border-[#2dd4bf]',
+                        halo: 'from-[#99f6e4] via-[#2dd4bf] to-[#0d9488]',
+                        shape: 'rounded-2xl'
+                      },
+                      r1: {
+                        card: 'from-white via-[#f0fdf4] to-[#bbf7d0] border-[#4ade80] border-b-[#16a34a]',
+                        header: 'from-[#bbf7d0] via-[#ecfdf5] to-white text-[#065f46] border-[#4ade80]',
+                        badge: 'bg-[#fef9c3] text-[#78350f] border border-[#fbbf24]',
+                        halo: 'from-[#bbf7d0] via-[#4ade80] to-[#16a34a]',
+                        shape: 'rounded-tl-[26px] rounded-br-[26px] rounded-tr-xl rounded-bl-xl'
+                      },
+                      r2: {
+                        card: 'from-white via-[#eff6ff] to-[#bfdbfe] border-[#60a5fa] border-b-[#2563eb]',
+                        header: 'from-[#bfdbfe] via-[#eff6ff] to-white text-[#1e3a8a] border-[#60a5fa]',
+                        badge: 'bg-white text-[#1d4ed8] border border-[#60a5fa]',
+                        halo: 'from-[#bfdbfe] via-[#38bdf8] to-[#2563eb]',
+                        shape: 'rounded-tr-[26px] rounded-bl-[26px] rounded-tl-xl rounded-br-xl'
+                      },
+                      r3: {
+                        card: 'from-white via-[#f5f3ff] to-[#ddd6fe] border-[#a78bfa] border-b-[#7c3aed]',
+                        header: 'from-[#ddd6fe] via-[#f5f3ff] to-white text-[#4c1d95] border-[#a78bfa]',
+                        badge: 'bg-[#fef9c3] text-[#4c1d95] border border-[#fbbf24]',
+                        halo: 'from-[#ddd6fe] via-[#a78bfa] to-[#7c3aed]',
+                        shape: 'rounded-tl-[26px] rounded-br-[26px] rounded-tr-xl rounded-bl-xl'
+                      },
+                      r4: {
+                        card: 'from-white via-[#fefce8] to-[#fde68a] border-[#fbbf24] border-b-[#d97706]',
+                        header: 'from-[#fde68a] via-[#fefce8] to-white text-[#78350f] border-[#fbbf24]',
+                        badge: 'bg-white text-[#b45309] border border-[#fbbf24]',
+                        halo: 'from-[#fde68a] via-[#fbbf24] to-[#d97706]',
+                        shape: 'rounded-tr-[26px] rounded-bl-[26px] rounded-tl-xl rounded-br-xl'
+                      },
+                      r5: {
+                        card: 'from-white via-[#fff1f2] to-[#fecdd3] border-[#fb7185] border-b-[#e11d48]',
+                        header: 'from-[#fecdd3] via-[#fff1f2] to-white text-[#9f1239] border-[#fb7185]',
+                        badge: 'bg-[#fef9c3] text-[#9f1239] border border-[#fbbf24]',
+                        halo: 'from-[#fecdd3] via-[#fb7185] to-[#e11d48]',
+                        shape: 'rounded-tl-[26px] rounded-br-[26px] rounded-tr-xl rounded-bl-xl'
+                      },
+                      r6: {
+                        card: 'from-white via-[#ecfdf5] to-[#fde68a] border-[#eab308] border-b-[#16a34a]',
+                        header: 'from-[#fde68a] via-[#fefce8] to-[#bbf7d0] text-[#064e3b] border-[#eab308]',
+                        badge: 'bg-white text-[#065f46] border border-[#eab308]',
+                        halo: 'from-[#fde68a] via-[#4ade80] to-[#eab308]',
+                        shape: 'rounded-[26px]'
+                      },
+                      g1: {
+                        card: 'from-white via-[#f5f3ff] to-[#bfdbfe] border-[#8b5cf6] border-b-[#6366f1]',
+                        header: 'from-[#ddd6fe] via-[#eff6ff] to-white text-[#3730a3] border-[#a78bfa]',
+                        badge: 'bg-[#fef9c3] text-[#4c1d95] border border-[#fbbf24]',
+                        halo: 'from-[#ddd6fe] via-[#818cf8] to-[#38bdf8]',
+                        shape: 'rounded-tl-[26px] rounded-br-[26px] rounded-tr-xl rounded-bl-xl'
+                      },
+                      g2: {
+                        card: 'from-white via-[#fff7ed] to-[#fed7aa] border-[#fb923c] border-b-[#ea580c]',
+                        header: 'from-[#fed7aa] via-[#fff7ed] to-white text-[#9a3412] border-[#fb923c]',
+                        badge: 'bg-white text-[#9a3412] border border-[#fb923c]',
+                        halo: 'from-[#fed7aa] via-[#fb923c] to-[#ea580c]',
+                        shape: 'rounded-tr-[26px] rounded-bl-[26px] rounded-tl-xl rounded-br-xl'
+                      },
+                      g3: {
+                        card: 'from-white via-[#fefce8] to-[#bbf7d0] border-[#eab308] border-b-[#16a34a]',
+                        header: 'from-[#fef08a] via-[#f5f3ff] to-[#bbf7d0] text-[#064e3b] border-[#eab308]',
+                        badge: 'bg-white text-[#78350f] border border-[#eab308]',
+                        halo: 'from-[#fef08a] via-[#c4b5fd] to-[#4ade80]',
+                        shape: 'rounded-[26px]'
+                      }
+                    };
+                    const pTheme =
+                      planThemeMap[tier.id] ||
+                      planThemeMap[(tier.levelCode || '').toLowerCase()] ||
+                      planThemeMap.r1;
 
                     return (
                       <div
                         key={tier.id}
                         onClick={() => handlePlanCardClick(tier)}
-                        className={`relative overflow-hidden rounded-2xl border border-b-[4px] transition-all cursor-pointer ${
+                        className={`rgf-plan-card relative overflow-hidden border-2 border-b-[5px] transition-all cursor-pointer bg-gradient-to-br ${
+                          pTheme.shape
+                        } ${
                           isActive
-                            ? 'bg-gradient-to-br from-[#ecfdf5] via-[#dcfce7] to-[#f0fdf4] border-[#15803d] ring-2 ring-[#16a34a]/40 shadow-md'
+                            ? 'from-[#dcfce7] via-[#ecfdf5] to-[#fef9c3] border-[#15803d] border-b-[#052e16] ring-2 ring-[#22c55e]/50 shadow-lg'
                             : isLocked
-                            ? 'bg-[#f8fafc] border-[#cbd5e1] opacity-85 hover:border-[#94a3b8]'
+                            ? 'from-[#f8fafc] to-[#e2e8f0] border-[#cbd5e1] border-b-[#64748b] opacity-85'
                             : isSelected
-                            ? 'bg-gradient-to-br from-[#f0fdf4] to-[#ffffff] border-[#16a34a] ring-1 ring-[#16a34a]/30 shadow-sm'
-                            : isGoldTier
-                            ? 'bg-gradient-to-br from-[#fffef7] via-white to-[#f0fdf4] border-[#d4af37] hover:border-[#b45309] shadow-xs'
-                            : 'bg-white border-[#cde0d1] hover:border-[#86efac] shadow-2xs'
+                            ? `${pTheme.card} ring-2 ring-[#16a34a]/40 shadow-md`
+                            : `${pTheme.card} shadow-sm hover:shadow-md`
                         }`}
                       >
-                        {(isActive || (tier.featured && !isLocked)) && (
-                          <span className="absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-shine-sweep pointer-events-none" />
+                        {!isLocked && (
+                          <span className="rgf-sheen-fast" aria-hidden="true" />
                         )}
 
-                        {/* Top Package Crest Strip */}
+                        {/* Top Unique Colored Crest Ribbon */}
                         <div
-                          className={`px-3.5 py-2 flex items-center justify-between gap-2 border-b ${
-                            isActive
-                              ? 'bg-[#14532d] text-white border-[#166534]'
-                              : isLocked
-                              ? 'bg-[#e2e8f0] text-[#334155] border-[#cbd5e1]'
-                              : isGoldTier
-                              ? 'bg-gradient-to-r from-[#14532d] via-[#166534] to-[#15803d] text-white border-[#eab308]/40'
-                              : 'bg-[#f1f8f3] text-[#132a1c] border-[#dce6de]'
+                          className={`relative z-10 px-3.5 py-2 flex items-center justify-between gap-2 border-b bg-gradient-to-r ${
+                            isLocked
+                              ? 'from-[#64748b] to-[#475569] text-white border-[#94a3b8]'
+                              : pTheme.header
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             {tier.levelCode && (
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide shrink-0 ${
-                                  isLocked
-                                    ? 'bg-[#475569] text-white'
-                                    : isActive || isGoldTier
-                                    ? 'bg-[#facc15] text-[#451a03]'
-                                    : 'bg-[#14532d] text-white'
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-black tracking-wide shrink-0 shadow-2xs ${
+                                  isLocked ? 'bg-[#334155] text-white' : pTheme.badge
                                 }`}
                               >
                                 {tier.levelCode}
                               </span>
                             )}
-                            <h3 className="text-[12.5px] font-extrabold leading-tight truncate">
+                            <h3 className="text-[12.5px] font-black leading-tight truncate drop-shadow-xs">
                               {tier.name}
                             </h3>
                           </div>
 
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-black whitespace-nowrap shrink-0 inline-flex items-center gap-1 shadow-2xs ${
                               isActive
                                 ? 'bg-[#4ade80] text-[#052e16]'
                                 : isLocked
                                 ? 'bg-[#334155] text-[#f8fafc]'
-                                : tier.featured
-                                ? 'bg-[#ea580c] text-white'
-                                : isGoldTier
-                                ? 'bg-white/15 text-[#fef08a]'
-                                : 'bg-white text-[#3f5949] border border-[#cde0d1]'
+                                : 'bg-white/20 text-white border border-white/30'
                             }`}
                           >
                             {isActive ? (
@@ -4726,26 +5166,24 @@ export default function App() {
                             ) : tier.minAmount === 0 ? (
                               tr(lang, '1 Day Only', '1 Hari Sahaja')
                             ) : (
-                              tr(lang, `${getPlanValidityDays(tier)} Days Valid`, `Sah ${getPlanValidityDays(tier)} Hari`)
+                              tr(lang, `${getPlanValidityDays(tier)} Days`, `Sah ${getPlanValidityDays(tier)} Hari`)
                             )}
                           </span>
                         </div>
 
                         {/* Card Main Body with Motion Logo & Structured Profit Telemetry */}
-                        <div className="p-3.5 flex items-center gap-3.5 relative">
+                        <div className="p-3.5 flex items-center gap-3.5 relative z-10">
                           {/* Animated Floating Plan Package Logo */}
                           <div className="relative shrink-0">
                             <div
-                              className={`w-[72px] h-[72px] rounded-2xl p-[3px] ${
+                              className={`w-[72px] h-[72px] rounded-2xl p-[3px] shadow-sm ${
                                 isLocked
                                   ? 'bg-[#cbd5e1]'
-                                  : isActive || isGoldTier
-                                  ? 'animate-plan-halo bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
-                                  : 'animate-plan-halo bg-gradient-to-br from-[#86efac] to-[#16a34a]'
+                                  : `animate-plan-halo bg-gradient-to-br ${pTheme.halo}`
                               }`}
-                              style={{ animationDelay: `${(idx % 5) * 0.28}s` }}
+                              style={{ animationDelay: `${(idx % 5) * 0.25}s` }}
                             >
-                              <div className="w-full h-full rounded-[13px] overflow-hidden bg-[#f7f9f5] relative">
+                              <div className="w-full h-full rounded-[13px] overflow-hidden bg-white relative">
                                 <img
                                   src={tier.logoSrc}
                                   alt={tier.name}
@@ -4753,7 +5191,7 @@ export default function App() {
                                   className={`w-full h-full object-cover ${
                                     isLocked ? 'grayscale opacity-60' : 'animate-plan-logo-motion'
                                   }`}
-                                  style={{ animationDelay: `${(idx % 6) * 0.24}s` }}
+                                  style={{ animationDelay: `${(idx % 6) * 0.22}s` }}
                                 />
                                 {isLocked && (
                                   <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
@@ -5088,9 +5526,9 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
                       <span className="text-[10px] text-[#fef08a] font-bold block">Farm Staff Positions</span>
-                      <strong className="block font-extrabold">Intern (Free) → R9</strong>
+                      <strong className="block font-extrabold">Intern (Free) → R6</strong>
                       <span className="text-[10px] text-emerald-100/85 block tabular-nums">
-                        RM 5/day – RM 10,800/day
+                        RM 5/day – RM 1,200/day
                       </span>
                     </div>
                     <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
@@ -5197,10 +5635,14 @@ export default function App() {
                     <ArrowLeft className="w-5 h-5" />
                   </button>
                   <div>
-                    <h2 className="text-[15px] font-extrabold text-[#132a1c] leading-tight">
+                    <h2
+                      className={`text-[15.5px] font-black leading-tight ${
+                        siteConfig.siteHeadingColor ? 'rgf-dyn-heading' : 'rgf-magic-emerald'
+                      }`}
+                    >
                       Royal Goat Ranch &amp; Schedule
                     </h2>
-                    <p className="text-[11px] text-[#5c7264]">
+                    <p className="text-[11px] rgf-dyn-muted font-semibold">
                       RGF Official Level Income Table &amp; Herd Stock
                     </p>
                   </div>
@@ -5209,13 +5651,13 @@ export default function App() {
                   src={LOGOS.cleanSealAlt}
                   alt="RGF"
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full border border-[#dce6de] object-cover"
+                  className="w-8 h-8 rounded-full border-2 border-[#facc15] object-cover"
                 />
               </div>
 
               <div className="px-4 space-y-3.5">
-                {/* BANNER 1 (ABOVE CARD): RG Digital Farm Story & Income Schedule Banner */}
-                <div className="relative rounded-2xl overflow-hidden border border-[#166534]/50 shadow-sm bg-[#0f3d21]">
+                {/* BANNER 1: RG Digital Farm Story & Income Schedule Banner */}
+                <div className="relative rounded-3xl overflow-hidden border-2 border-[#16a34a]/60 border-b-[4px] border-b-[#064e3b] shadow-md bg-[#0f3d21]">
                   <div className="relative h-36 w-full">
                     <img
                       src={LOGOS.digitalFarmPanorama}
@@ -5223,15 +5665,18 @@ export default function App() {
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/90 via-[#052e16]/35 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/94 via-[#052e16]/35 to-transparent" />
+                    <span className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#facc15] to-[#f59e0b] text-[#451a03] text-[9px] font-black shadow-sm">
+                      ★ LICENSED RGF-2030-001
+                    </span>
                     <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
-                      <div className="min-w-0">
-                        <span className="inline-block px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[9.5px] font-black mb-1">
-                          RG DIGITAL FARM SCHEDULE
-                        </span>
-                        <h3 className="text-sm font-extrabold leading-tight truncate">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[14px] font-black leading-snug rgf-magic-gold">
                           RGF Staff Levels &amp; Daily Dairy Yield Table
                         </h3>
+                        <p className="text-[10px] text-emerald-100/95">
+                          Transparent daily tasks, 30-day &amp; 365-day income overview
+                        </p>
                       </div>
                       <img
                         src={LOGOS.darkGreenGold}
@@ -5240,6 +5685,22 @@ export default function App() {
                         className="w-10 h-10 rounded-full object-cover border-2 border-[#facc15] shrink-0"
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* Extra Colorful Metric Strip */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-2xl bg-gradient-to-b from-[#dcfce7] to-white border border-[#86efac] border-b-[3px] py-2 px-1.5">
+                    <strong className="text-[12.5px] font-black text-[#14532d] block">24,500+</strong>
+                    <span className="text-[9px] font-bold text-[#166534]">Active Goats</span>
+                  </div>
+                  <div className="rounded-2xl bg-gradient-to-b from-[#e0f2fe] to-white border border-[#7dd3fc] border-b-[3px] py-2 px-1.5">
+                    <strong className="text-[12.5px] font-black text-[#0c4a6e] block">365 Days</strong>
+                    <span className="text-[9px] font-bold text-[#0369a1]">Paid Contracts</span>
+                  </div>
+                  <div className="rounded-2xl bg-gradient-to-b from-[#fef3c7] to-white border border-[#fcd34d] border-b-[3px] py-2 px-1.5">
+                    <strong className="text-[12.5px] font-black text-[#78350f] block">Intern–R6</strong>
+                    <span className="text-[9px] font-bold text-[#b45309]">7 Official Tiers</span>
                   </div>
                 </div>
 
@@ -5268,7 +5729,7 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Dynamic Official RGF Table matching uploaded schedule (Intern, R1..R9) */}
+                  {/* Dynamic Official RGF Table matching uploaded schedule (Intern, R1..R6) */}
                   <div className="overflow-x-auto">
                     <table className="w-full text-center border-collapse text-[10.5px] tabular-nums">
                       <thead>
@@ -5377,9 +5838,9 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
                       <span className="text-[10px] text-[#fef08a] font-bold block">Farm Staff Positions</span>
-                      <strong className="block font-extrabold">Intern (Free) → R9</strong>
+                      <strong className="block font-extrabold">Intern (Free) → R6</strong>
                       <span className="text-[10px] text-emerald-100/85 block tabular-nums">
-                        RM 5/day – RM 10,800/day
+                        RM 5/day – RM 1,200/day
                       </span>
                     </div>
                     <div className="rounded-xl bg-black/25 border border-white/15 p-2.5 space-y-0.5">
@@ -5393,7 +5854,7 @@ export default function App() {
 
                   <div className="rounded-xl bg-white/10 border border-white/15 p-2.5 text-[10.5px] text-emerald-50 space-y-1 leading-snug">
                     <p>
-                      <strong>Work Schedule:</strong> Intern (Mon–Sun) · R1–R9 Staff (Mon–Fri) · Withdrawal 10:00 AM–5:00 PM (Min RM {siteConfig.minWithdraw.toFixed(0)} MYR).
+                      <strong>Work Schedule:</strong> Intern (Mon–Sun) · R1–R6 Staff (Mon–Fri) · Withdrawal 10:00 AM–5:00 PM (Min RM {siteConfig.minWithdraw.toFixed(0)} MYR).
                     </p>
                     <p>
                       <strong>Promotion Rule:</strong> 15+ Direct Tier-1 valid invites (≥ RM {siteConfig.moderatorMinInviteBalance ?? 150} balance) auto-unlocks Online Moderator application. Salary evaluated 1st, paid 15th.
@@ -5504,10 +5965,14 @@ export default function App() {
                       <ArrowLeft className="w-5 h-5" />
                     </button>
                     <div className="min-w-0">
-                      <h2 className="text-[14px] font-extrabold text-[#132a1c] leading-tight truncate">
+                      <h2
+                        className={`text-[15px] font-black leading-tight truncate ${
+                          siteConfig.siteHeadingColor ? 'rgf-dyn-heading' : 'rgf-magic-royal'
+                        }`}
+                      >
                         {t.myAccountProfile}
                       </h2>
-                      <p className="text-[10.5px] text-[#5c7264] truncate">
+                      <p className="text-[10.5px] rgf-dyn-muted truncate font-semibold">
                         {t.profileSub}
                       </p>
                     </div>
@@ -5518,7 +5983,7 @@ export default function App() {
                       type="button"
                       onClick={() => setProfileTab('settings')}
                       aria-label="Profile Settings"
-                      className="w-8 h-8 rounded-xl bg-[#edf6ef] border border-[#cde0d1] flex items-center justify-center text-[#14532d]"
+                      className="w-8 h-8 rounded-xl bg-[#f5f3ff] border border-[#c4b5fd] border-b-2 flex items-center justify-center text-[#5b21b6] active:translate-y-[1px] transition"
                     >
                       <Settings className="w-4 h-4" />
                     </button>
@@ -5526,7 +5991,7 @@ export default function App() {
                       type="button"
                       onClick={handleUserLogout}
                       aria-label={t.signOut}
-                      className="px-2 h-8 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fecaca] text-[#b91c1c] text-[10.5px] font-extrabold inline-flex items-center gap-1 transition"
+                      className="px-2 h-8 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fca5a5] border-b-2 text-[#b91c1c] text-[10.5px] font-extrabold inline-flex items-center gap-1 active:translate-y-[1px] transition"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">{t.signOut}</span>
@@ -5535,67 +6000,172 @@ export default function App() {
                 </div>
 
                 <div className="px-4 space-y-3.5">
-                  {/* Member Profile Summary Card */}
-                  <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3.5 shadow-xs space-y-2.5">
-                    <div className="flex items-center justify-between gap-2.5">
+                  {/* Bright Pastel 3D Member Hero Card (Matches Home Menu Glossy Style) */}
+                  <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-white via-[#f5f3ff] to-[#e0f2fe] border border-[#a78bfa] border-b-[5px] border-b-[#7c3aed] p-4 shadow-sm text-[#1e1b4b] space-y-3">
+                    <span className="rgf-sheen-fast" aria-hidden="true" />
+                    <div className="relative z-10 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#16a34a] shrink-0 shadow-2xs">
+                        <div className="w-14 h-14 rounded-2xl p-[2.5px] bg-gradient-to-br from-[#fde047] via-[#a78bfa] to-[#4ade80] shrink-0 shadow-sm">
                           <img
                             src={userProfile.avatarLogo || LOGOS.darkGreenGold}
                             alt="Member Crest"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full rounded-[13px] object-cover bg-white"
                           />
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="text-[14px] font-extrabold text-[#132a1c] truncate">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h3 className="text-[15px] font-black leading-tight truncate text-[#4c1d95]">
                               {userProfile.fullName}
                             </h3>
-                            <span className="px-1.5 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[9.5px] font-extrabold shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(userProfile.memberId).catch(() => {});
+                                showToast(`Copied Member ID: ${userProfile.memberId}`);
+                              }}
+                              className="px-2 py-0.5 rounded-full bg-white border border-[#c4b5fd] hover:bg-[#f5f3ff] text-[#5b21b6] text-[9.5px] font-black shrink-0 inline-flex items-center gap-1 transition shadow-2xs"
+                            >
                               {userProfile.memberId}
-                            </span>
+                              <Copy className="w-2.5 h-2.5" />
+                            </button>
                           </div>
-                          <p className="text-[11px] text-[#5c7264] truncate flex items-center gap-1 mt-0.5">
-                            <Mail className="w-3 h-3 text-[#16a34a] shrink-0" />
-                            <span>{userProfile.email || 'Email not set — tap Profile Settings'}</span>
+                          <p className="text-[10.5px] text-[#334155] truncate flex items-center gap-1 mt-0.5 font-semibold">
+                            <Mail className="w-3 h-3 text-[#7c3aed] shrink-0" />
+                            <span>{userProfile.email || 'Email not set — tap Settings'}</span>
                           </p>
-                          <p className="text-[10.5px] text-[#64796c] truncate">
-                            Phone: {userProfile.phone || '+60'}
+                          <p className="text-[10px] text-[#15803d] truncate font-bold">
+                            Phone: {userProfile.phone || '+60'} · {activePlan ? activePlan.levelCode || 'VIP' : 'Starter'}
                           </p>
                         </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#edf3ee] text-[10px] font-bold">
-                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
-                        <span className="text-[#64796c] block">Bound Gateways</span>
-                        <strong className="text-[#14532d]">
+                    <div className="relative z-10 grid grid-cols-3 gap-1.5 pt-2 border-t border-[#ddd6fe] text-[9.5px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setProfileTab('binding')}
+                        className="bg-white/90 hover:bg-white border border-[#93c5fd] border-b-[2.5px] border-b-[#2563eb] rounded-xl px-2 py-1.5 text-center transition"
+                      >
+                        <span className="text-[#1d4ed8] block">Bound Bank</span>
+                        <strong className="text-[#1e3a8a] text-[11px] font-black">
                           {userProfile.boundAccounts.length} / {enabledGateways.length}
                         </strong>
-                      </div>
-                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
-                        <span className="text-[#64796c] block">Fund Password</span>
-                        <strong className={userProfile.fundPassword ? 'text-[#15803d]' : 'text-[#b45309]'}>
-                          {userProfile.fundPassword ? 'Set ✓' : 'Not Set'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProfileTab('settings')}
+                        className="bg-white/90 hover:bg-white border border-[#86efac] border-b-[2.5px] border-b-[#16a34a] rounded-xl px-2 py-1.5 text-center transition"
+                      >
+                        <span className="text-[#15803d] block">Fund PIN</span>
+                        <strong className={userProfile.fundPassword ? 'text-[#065f46] text-[11px] font-black' : 'text-[#b45309] text-[11px] font-black'}>
+                          {userProfile.fundPassword ? 'Set ✓' : 'Set Now'}
                         </strong>
-                      </div>
-                      <div className="bg-[#f7faf7] border border-[#dce6de] rounded-xl px-2 py-1.5 text-center">
-                        <span className="text-[#64796c] block">Email Status</span>
-                        <strong className={userProfile.email ? 'text-[#15803d]' : 'text-[#b45309]'}>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProfileTab('settings')}
+                        className="bg-white/90 hover:bg-white border border-[#c4b5fd] border-b-[2.5px] border-b-[#7c3aed] rounded-xl px-2 py-1.5 text-center transition"
+                      >
+                        <span className="text-[#6d28d9] block">Email</span>
+                        <strong className={userProfile.email ? 'text-[#065f46] text-[11px] font-black' : 'text-[#b45309] text-[11px] font-black'}>
                           {userProfile.email ? 'Saved ✓' : 'Unset'}
                         </strong>
-                      </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Bright Pastel 3D Quick Account Function Hub (Matches Home Grid Reference) */}
+                  <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-2.5 shadow-xs space-y-2">
+                    <p className="text-[11px] font-black px-0.5 text-[#065f46]">
+                      Quick Account Functions
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[
+                        {
+                          label: 'Deposit',
+                          bg: 'from-white via-[#ecfdf5] to-[#bbf7d0] border-[#4ade80] border-b-[#16a34a] text-[#065f46]',
+                          iconBg: 'bg-[#dcfce7] text-[#15803d]',
+                          onClick: () => openDepositFlow(),
+                          icon: <Wallet className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Withdraw',
+                          bg: 'from-white via-[#fefce8] to-[#fde68a] border-[#fbbf24] border-b-[#d97706] text-[#78350f]',
+                          iconBg: 'bg-[#fef9c3] text-[#b45309]',
+                          onClick: openWithdrawFlow,
+                          icon: <ArrowUpRight className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Bind Bank',
+                          bg: 'from-white via-[#eff6ff] to-[#bfdbfe] border-[#60a5fa] border-b-[#2563eb] text-[#1e3a8a]',
+                          iconBg: 'bg-[#dbeafe] text-[#1d4ed8]',
+                          onClick: () => setProfileTab('binding'),
+                          icon: <CreditCard className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Spin + Job',
+                          bg: 'from-white via-[#f7fee7] to-[#fef08a] border-[#a3e635] border-b-[#65a30d] text-[#3f6212]',
+                          iconBg: 'bg-[#ecfccb] text-[#4d7c0f]',
+                          onClick: () => setActiveModal('checkin'),
+                          icon: <Sparkles className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Team & Ref',
+                          bg: 'from-white via-[#eef2ff] to-[#c7d2fe] border-[#818cf8] border-b-[#4f46e5] text-[#312e81]',
+                          iconBg: 'bg-[#e0e7ff] text-[#4338ca]',
+                          onClick: () => setActiveModal('referral'),
+                          icon: <Users className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Daily Task',
+                          bg: 'from-white via-[#ecfeff] to-[#a5f3fc] border-[#22d3ee] border-b-[#0891b2] text-[#155e75]',
+                          iconBg: 'bg-[#cffafe] text-[#0e7490]',
+                          onClick: () => navigateTo('tasks'),
+                          icon: <CheckCircle2 className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Security',
+                          bg: 'from-white via-[#f5f3ff] to-[#ddd6fe] border-[#a78bfa] border-b-[#7c3aed] text-[#4c1d95]',
+                          iconBg: 'bg-[#ede9fe] text-[#6d28d9]',
+                          onClick: () => setProfileTab('settings'),
+                          icon: <KeyRound className="w-4 h-4" />
+                        },
+                        {
+                          label: 'Support',
+                          bg: 'from-white via-[#fff1f2] to-[#fecdd3] border-[#fb7185] border-b-[#e11d48] text-[#9f1239]',
+                          iconBg: 'bg-[#ffe4e6] text-[#be123c]',
+                          onClick: () => {
+                            setActiveModal('help');
+                            handleMarkSupportReadByUser();
+                          },
+                          icon: <MessageCircle className="w-4 h-4" />
+                        }
+                      ].map((fn) => (
+                        <button
+                          key={fn.label}
+                          type="button"
+                          onClick={fn.onClick}
+                          className={`relative overflow-hidden rounded-xl bg-gradient-to-b border border-b-[3.5px] py-2 px-1 flex flex-col items-center justify-center gap-1 active:translate-y-[1px] transition shadow-2xs ${fn.bg}`}
+                        >
+                          <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${fn.iconBg}`}>
+                            {fn.icon}
+                          </span>
+                          <span className="text-[9px] font-black leading-none truncate w-full text-center">
+                            {fn.label}
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   </div>
 
                   {/* Compact Download Our App (PWA) Banner in Account */}
                   {!isInstalled && (
-                    <div className="bg-gradient-to-r from-[#e0f2fe] via-[#fef9c3] to-[#fde047]/65 border border-[#eab308]/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
+                    <div className="bg-gradient-to-r from-white via-[#fefce8] to-[#dcfce7] border border-[#fbbf24] border-b-[3.5px] border-b-[#d97706] rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <img
                           src="/pwa-192x192.png"
                           alt="Download Our App"
-                          className="w-10 h-10 rounded-xl border border-[#16a34a] object-cover shrink-0 bg-white"
+                          className="w-10 h-10 rounded-xl border border-[#4ade80] object-cover shrink-0 bg-white"
                         />
                         <div className="min-w-0">
                           <p className="text-xs font-extrabold text-[#132a1c] truncate">
@@ -5609,7 +6179,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleDownloadAppClick}
-                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#166534] text-[#fef08a] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border border-[#4ade80] border-b-[3px] border-b-[#16a34a] text-[#065f46] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                       >
                         <Download className="w-3.5 h-3.5 shrink-0" />
                         <span>Install PWA</span>
@@ -5617,21 +6187,34 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Clean 3-Tab Profile Switcher */}
-                  <div className="bg-[#e3eee5] border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-3 gap-1">
+                  {/* Bright Pastel 3D 3-Tab Profile Switcher */}
+                  <div className="bg-white border border-[#cde0d1] border-b-[3px] p-1 rounded-2xl grid grid-cols-3 gap-1.5 shadow-2xs">
                     {[
-                      { id: 'wallet' as const, label: 'My Wallet' },
-                      { id: 'binding' as const, label: 'Payment Bind' },
-                      { id: 'settings' as const, label: 'Profile Settings' }
+                      {
+                        id: 'wallet' as const,
+                        label: 'My Wallet',
+                        active: 'bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border-[#4ade80] border-b-[#16a34a] text-[#065f46] shadow-2xs',
+                        idle: 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569]'
+                      },
+                      {
+                        id: 'binding' as const,
+                        label: 'Payment Bind',
+                        active: 'bg-gradient-to-b from-white via-[#eff6ff] to-[#bfdbfe] border-[#60a5fa] border-b-[#2563eb] text-[#1e3a8a] shadow-2xs',
+                        idle: 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569]'
+                      },
+                      {
+                        id: 'settings' as const,
+                        label: 'Settings',
+                        active: 'bg-gradient-to-b from-white via-[#f5f3ff] to-[#ddd6fe] border-[#a78bfa] border-b-[#7c3aed] text-[#4c1d95] shadow-2xs',
+                        idle: 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569]'
+                      }
                     ].map((tab) => (
                       <button
                         key={tab.id}
                         type="button"
                         onClick={() => setProfileTab(tab.id)}
-                        className={`py-2 px-2 rounded-xl text-[11px] font-extrabold transition-all border-b-[2px] ${
-                          profileTab === tab.id
-                            ? 'bg-[#16a34a] border-[#14532d] text-white shadow-xs'
-                            : 'bg-white/75 border-transparent text-[#3f5949] hover:text-[#132a1c]'
+                        className={`py-2 px-2 rounded-xl text-[11px] font-black transition-all border border-b-[3.5px] active:translate-y-[1px] ${
+                          profileTab === tab.id ? tab.active : tab.idle
                         }`}
                       >
                         {tab.label}
@@ -5642,19 +6225,20 @@ export default function App() {
                   {/* TAB 1: MY WALLET & ACCOUNT OVERVIEW */}
                   {profileTab === 'wallet' && (
                     <div className="space-y-3.5">
-                      {/* 2D Royal Goat Farm Balance Vault Card */}
-                      <div className="relative rounded-2xl bg-gradient-to-br from-[#0e4223] via-[#14532d] to-[#082814] border border-[#1f6b3d] border-b-[4px] border-b-[#052e16] text-white p-4 shadow-md overflow-hidden">
+                      {/* Bright Pastel Glossy 3D Balance Vault Card */}
+                      <div className="relative rounded-3xl bg-gradient-to-b from-white via-[#ecfdf5] to-[#bbf7d0] border border-[#4ade80] border-b-[5px] border-b-[#16a34a] text-[#064e3b] p-4 shadow-sm overflow-hidden">
+                        <span className="rgf-sheen-fast" aria-hidden="true" />
                         <svg
                           viewBox="0 0 360 110"
                           preserveAspectRatio="none"
-                          className="absolute bottom-0 left-0 right-0 w-full h-16 opacity-20 pointer-events-none"
+                          className="absolute bottom-0 left-0 right-0 w-full h-16 opacity-30 pointer-events-none"
                           aria-hidden="true"
                         >
-                          <path d="M0 70 Q90 35 180 65 T360 50 L360 110 L0 110 Z" fill="#4ade80" />
-                          <path d="M0 86 Q140 60 280 82 T360 72 L360 110 L0 110 Z" fill="#22c55e" />
+                          <path d="M0 70 Q90 35 180 65 T360 50 L360 110 L0 110 Z" fill="#86efac" />
+                          <path d="M0 86 Q140 60 280 82 T360 72 L360 110 L0 110 Z" fill="#fde68a" />
                         </svg>
 
-                        <div className="absolute right-3.5 top-3.5 w-14 h-14 rounded-full overflow-hidden border-2 border-amber-300 shadow-md ring-4 ring-white/10">
+                        <div className="absolute right-3.5 top-3.5 w-14 h-14 rounded-full overflow-hidden border-2 border-[#fbbf24] shadow-sm ring-4 ring-white/80">
                           <img
                             src={LOGOS.darkGreenGold}
                             alt="RGF Royal Goat Farm"
@@ -5663,25 +6247,25 @@ export default function App() {
                           />
                         </div>
 
-                        <p className="text-[11.5px] text-emerald-100/90 font-semibold relative z-10">
+                        <p className="text-[11.5px] text-[#15803d] font-bold relative z-10">
                           Royal Goat Farm Balance
                         </p>
-                        <p className="text-[30px] font-extrabold tracking-tight tabular-nums mt-0.5 relative z-10">
+                        <p className="text-[31px] font-black tracking-tight tabular-nums mt-0.5 relative z-10 text-[#065f46]">
                           RM {walletBalance.toFixed(2)}
                         </p>
 
                         <div className="grid grid-cols-2 gap-2.5 mt-3.5 relative z-10">
                           <button
                             onClick={() => openDepositFlow()}
-                            className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-[#22c55e] border-[#15803d] text-white shadow-sm hover:bg-[#16a34a]"
+                            className="py-2.5 rounded-xl text-xs font-black transition-all border border-b-[3.5px] active:border-b active:translate-y-[2px] bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border-[#4ade80] border-b-[#16a34a] text-[#065f46] shadow-xs"
                           >
-                            Deposit
+                            + Deposit
                           </button>
                           <button
                             onClick={openWithdrawFlow}
-                            className="py-2.5 rounded-xl text-xs font-extrabold transition-all border-b-[3px] active:border-b active:translate-y-[2px] bg-white/15 border-white/25 text-white hover:bg-white/25"
+                            className="py-2.5 rounded-xl text-xs font-black transition-all border border-b-[3.5px] active:border-b active:translate-y-[2px] bg-gradient-to-b from-white via-[#fefce8] to-[#fde68a] border-[#fbbf24] border-b-[#d97706] text-[#78350f] shadow-xs"
                           >
-                            Withdraw
+                            Withdraw →
                           </button>
                         </div>
                       </div>
@@ -5879,37 +6463,114 @@ export default function App() {
 
                         {userProfile.boundAccounts.length === 0 ? (
                           <div className="text-center py-4 text-xs text-[#64796c] bg-[#f9fcf9] border border-dashed border-[#cde0d1] rounded-xl">
-                            No payment gateways bound yet. Bind your first account below.
+                            {tr(
+                              lang,
+                              'No payment gateways bound yet. Bind your first bank card below.',
+                              'Belum ada akaun bank dipautkan. Pautkan kad bank pertama anda di bawah.'
+                            )}
                           </div>
                         ) : (
-                          <div className="space-y-2">
-                            {userProfile.boundAccounts.map((acc) => (
-                              <div
-                                key={acc.id}
-                                className="bg-[#f0fdf4] border border-[#86efac] rounded-xl p-3 flex items-center justify-between gap-2.5"
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#16a34a] shrink-0" />
-                                    <span className="text-xs font-extrabold text-[#14532d] truncate">
-                                      {acc.gatewayName}
-                                    </span>
+                          <div className="space-y-2.5">
+                            {userProfile.boundAccounts.map((acc) => {
+                              const bankOpt = getBankOptionByName(acc.bankName || acc.gatewayName);
+                              const masked = maskAccountNumber(acc.accountNumber);
+                              return (
+                                <div
+                                  key={acc.id}
+                                  className="rounded-2xl p-3.5 text-white shadow-sm flex items-center justify-between gap-2.5"
+                                  style={{
+                                    background: bankOpt
+                                      ? `linear-gradient(135deg, ${bankOpt.bgColor} 0%, #0f172a 135%)`
+                                      : 'linear-gradient(135deg, #15803d 0%, #052e16 125%)'
+                                  }}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[11px] font-black uppercase tracking-wider text-white/95 truncate">
+                                        {acc.bankName || acc.gatewayName}
+                                      </span>
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-[#86efac] shrink-0" />
+                                    </div>
+                                    <p className="text-[15px] font-mono font-extrabold tracking-widest mt-1 truncate">
+                                      {masked}
+                                    </p>
+                                    <p className="text-[10.5px] text-white/85 font-semibold mt-0.5 truncate">
+                                      {acc.accountName} · {acc.gatewayName} · {acc.boundAt}
+                                    </p>
                                   </div>
-                                  <p className="text-[11.5px] font-bold text-[#132a1c] mt-0.5 truncate">
-                                    {acc.accountName}
-                                  </p>
-                                  <p className="text-[11px] font-mono text-[#3f5949] truncate">
-                                    {acc.accountNumber} · Bound {acc.boundAt}
-                                  </p>
+                                  <span className="px-2 py-1 rounded-lg bg-white/15 backdrop-blur-xs text-white text-[9.5px] font-extrabold shrink-0 inline-flex items-center gap-1">
+                                    <Lock className="w-3 h-3" />
+                                    {tr(lang, 'Locked', 'Dikunci')}
+                                  </span>
                                 </div>
-                                <span className="px-2.5 py-1 rounded-lg bg-[#14532d] text-white text-[10px] font-extrabold shrink-0 inline-flex items-center gap-1">
-                                  <Lock className="w-3 h-3" />
-                                  Locked
-                                </span>
-                              </div>
-                            ))}
+                              );
+                            })}
+                            {userProfile.boundAccounts.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={openWithdrawFlow}
+                                className="w-full py-2.5 rounded-xl bg-gradient-to-b from-[#22c55e] to-[#15803d] border-b-[3px] border-[#052e16] active:translate-y-[1px] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition"
+                              >
+                                <span>{tr(lang, 'Proceed to Withdraw Now', 'Teruskan ke Pengeluaran')}</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         )}
+                      </div>
+
+                      {/* Real-Name Authentication Gate Banner (Video 1) */}
+                      <div
+                        className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 ${
+                          userProfile.realNameVerified
+                            ? 'bg-[#f0fdf4] border-[#86efac]'
+                            : 'bg-[#eff6ff] border-[#93c5fd]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-start gap-2.5">
+                          <ShieldCheck
+                            className={`w-5 h-5 shrink-0 mt-0.5 ${
+                              userProfile.realNameVerified ? 'text-[#16a34a]' : 'text-[#1d4ed8]'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[12px] font-extrabold text-[#132a1c]">
+                              {userProfile.realNameVerified
+                                ? tr(lang, 'Real-Name Verified', 'Nama Sebenar Disahkan')
+                                : tr(
+                                    lang,
+                                    'Real-Name Authentication Required',
+                                    'Pengesahan Nama Sebenar Diperlukan'
+                                  )}
+                            </p>
+                            <p className="text-[10.5px] text-[#4b6355] leading-snug mt-0.5">
+                              {userProfile.realNameVerified
+                                ? `${userProfile.realName} — ${tr(
+                                    lang,
+                                    'Bank card account name must match this real name.',
+                                    'Nama akaun bank mesti sepadan dengan nama sebenar ini.'
+                                  )}`
+                                : tr(
+                                    lang,
+                                    'Please complete real-name authentication before adding a bank card.',
+                                    'Sila lengkapkan pengesahan nama sebenar sebelum menambah kad bank.'
+                                  )}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowRealNameModal(true)}
+                          className={`px-3 py-2 rounded-xl text-[10.5px] font-extrabold shrink-0 transition ${
+                            userProfile.realNameVerified
+                              ? 'bg-white border border-[#86efac] text-[#14532d]'
+                              : 'bg-[#1d4ed8] text-white hover:bg-[#1e40af]'
+                          }`}
+                        >
+                          {userProfile.realNameVerified
+                            ? tr(lang, 'View', 'Lihat')
+                            : tr(lang, 'Authenticate now', 'Sahkan sekarang')}
+                        </button>
                       </div>
 
                       {/* Bind New Gateway Form */}
@@ -5917,13 +6578,18 @@ export default function App() {
                         onSubmit={handleBindPaymentAccount}
                         className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-3 shadow-xs"
                       >
-                        <h3 className="text-[13.5px] font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2">
-                          Bind Payment Gateway Account
-                        </h3>
+                        <div className="flex items-center justify-between border-b border-[#e4ece6] pb-2">
+                          <h3 className="text-[13.5px] font-extrabold text-[#132a1c]">
+                            {tr(lang, 'Bind Bank Card / Payment Account', 'Pautkan Kad Bank / Akaun Pembayaran')}
+                          </h3>
+                          <span className="text-[10px] font-bold text-[#15803d]">
+                            {tr(lang, 'Add bank card', 'Tambah kad bank')}
+                          </span>
+                        </div>
 
                         <div className="space-y-1.5">
                           <label className="text-[11.5px] font-bold text-[#3f5949] block">
-                            1. Select Payment Gateway
+                            1. {tr(lang, 'Select Payment Gateway', 'Pilih Gerbang Pembayaran')}
                           </label>
                           <div className="space-y-2">
                             {enabledGateways.map((gw) => {
@@ -5974,22 +6640,85 @@ export default function App() {
                           </div>
                         ) : (
                           <>
+                            {/* Malaysian Bank / eWallet Picker (Video 1) */}
                             <div className="space-y-1.5 text-xs">
                               <label className="font-bold text-[#3f5949] block">
-                                2. Account Holder Full Name
+                                2. {tr(lang, 'Bank / eWallet Name', 'Nama Bank / eWallet')}
                               </label>
-                              <input
-                                type="text"
-                                value={bindAccountName}
-                                onChange={(e) => setBindAccountName(e.target.value)}
-                                placeholder="e.g. Ahmad Bin Abdullah"
-                                className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] focus:border-[#16a34a] bg-[#f9fcf9] font-bold outline-none"
-                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowBankPicker(true)}
+                                className="w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] hover:border-[#16a34a] bg-[#f9fcf9] flex items-center justify-between gap-2 text-left transition"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  {(() => {
+                                    const chosenOpt = getBankOptionByName(bindBankName);
+                                    return chosenOpt ? (
+                                      <span
+                                        className="w-7 h-7 rounded-full flex items-center justify-center text-[9px] font-black shrink-0"
+                                        style={{
+                                          backgroundColor: chosenOpt.bgColor,
+                                          color: chosenOpt.textColor
+                                        }}
+                                      >
+                                        {chosenOpt.shortCode.slice(0, 4)}
+                                      </span>
+                                    ) : (
+                                      <Building2 className="w-4 h-4 text-[#16a34a] shrink-0" />
+                                    );
+                                  })()}
+                                  <span className="font-extrabold text-[#132a1c] truncate">
+                                    {bindBankName}
+                                  </span>
+                                </span>
+                                <ChevronRight className="w-4 h-4 text-[#5c7264] shrink-0" />
+                              </button>
                             </div>
 
                             <div className="space-y-1.5 text-xs">
                               <label className="font-bold text-[#3f5949] block">
-                                3. Account / eWallet Number ({selectedBindGateway?.name})
+                                3. {tr(lang, 'Account Holder Full Name', 'Nama Penuh Pemegang Akaun')}
+                              </label>
+                              <input
+                                type="text"
+                                readOnly={Boolean(userProfile.realNameVerified)}
+                                value={
+                                  userProfile.realNameVerified
+                                    ? userProfile.realName || ''
+                                    : bindAccountName
+                                }
+                                onChange={(e) => {
+                                  if (!userProfile.realNameVerified) {
+                                    setBindAccountName(e.target.value);
+                                  }
+                                }}
+                                placeholder={
+                                  userProfile.realNameVerified
+                                    ? userProfile.realName
+                                    : tr(
+                                        lang,
+                                        'Complete real-name auth above first',
+                                        'Lengkapkan pengesahan nama sebenar dahulu'
+                                      )
+                                }
+                                className={`w-full px-3 py-2.5 rounded-xl border border-[#cde0d1] font-bold outline-none ${
+                                  userProfile.realNameVerified
+                                    ? 'bg-[#edf6ef] text-[#14532d] cursor-not-allowed'
+                                    : 'bg-[#f9fcf9] focus:border-[#16a34a]'
+                                }`}
+                              />
+                              <p className="text-[10px] text-[#b45309] leading-snug">
+                                {tr(
+                                  lang,
+                                  'The account name on your bank card must be consistent with the real-name you authenticated, otherwise you will not be able to withdraw cash successfully.',
+                                  'Nama akaun pada kad bank anda mesti selaras dengan nama sebenar yang disahkan, jika tidak pengeluaran mungkin gagal.'
+                                )}
+                              </p>
+                            </div>
+
+                            <div className="space-y-1.5 text-xs">
+                              <label className="font-bold text-[#3f5949] block">
+                                4. {tr(lang, 'Bank Account / eWallet Number', 'Nombor Akaun Bank / eWallet')} ({selectedBindGateway?.name})
                               </label>
                               <input
                                 type="text"
@@ -6005,7 +6734,7 @@ export default function App() {
                               disabled={isSelectedBindGatewayLocked}
                               className="w-full py-3 rounded-xl bg-[#16a34a] hover:bg-[#15803d] disabled:bg-[#cbd5e1] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold transition"
                             >
-                              Bind &amp; Lock Payment Account
+                              {tr(lang, 'Add now · Bind & Lock Account', 'Tambah sekarang · Paut & Kunci')}
                             </button>
                           </>
                         )}
@@ -6016,6 +6745,83 @@ export default function App() {
                   {/* TAB 3: PROFILE SETTINGS (EMAIL, NAME, LOGIN PASSWORD, FUND PASSWORD) */}
                   {profileTab === 'settings' && (
                     <div className="space-y-3.5">
+                      {/* Quick Account Info Rows (Video 1 Style) */}
+                      <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl overflow-hidden shadow-xs divide-y divide-[#edf3ee] text-xs">
+                        <div className="px-4 py-3 flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#3f5949]">
+                            {tr(lang, 'Mobile number', 'Nombor telefon')}
+                          </span>
+                          <span className="font-mono font-extrabold text-[#132a1c]">
+                            {userProfile.phone || '+60'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowRealNameModal(true)}
+                          className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#f7faf7] text-left transition"
+                        >
+                          <span className="font-bold text-[#3f5949]">
+                            {tr(lang, 'Real name', 'Nama sebenar')}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 font-extrabold ${
+                              userProfile.realNameVerified ? 'text-[#15803d]' : 'text-[#64796c]'
+                            }`}
+                          >
+                            <span>
+                              {userProfile.realNameVerified
+                                ? userProfile.realName || tr(lang, 'Verified', 'Disahkan')
+                                : tr(lang, 'Click Settings', 'Klik Tetapan')}
+                            </span>
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProfileTab('binding')}
+                          className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#f7faf7] text-left transition"
+                        >
+                          <span className="font-bold text-[#3f5949]">
+                            {tr(lang, 'Add a bank account', 'Tambah akaun bank')}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 font-extrabold ${
+                              userProfile.boundAccounts.length > 0
+                                ? 'text-[#15803d]'
+                                : 'text-[#64796c]'
+                            }`}
+                          >
+                            <span>
+                              {userProfile.boundAccounts.length > 0
+                                ? `${userProfile.boundAccounts.length} ${tr(lang, 'Linked', 'Dipautkan')}`
+                                : tr(lang, 'Click Settings', 'Klik Tetapan')}
+                            </span>
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowSetFundPassModal(true)}
+                          className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#f7faf7] text-left transition"
+                        >
+                          <span className="font-bold text-[#3f5949]">
+                            {tr(lang, 'Fund password', 'Kata laluan dana')}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 font-extrabold ${
+                              userProfile.fundPassword ? 'text-[#15803d]' : 'text-[#b45309]'
+                            }`}
+                          >
+                            <span>
+                              {userProfile.fundPassword
+                                ? tr(lang, 'Set ✓', 'Ditetapkan ✓')
+                                : tr(lang, 'Click Settings', 'Klik Tetapan')}
+                            </span>
+                            <ChevronRight className="w-4 h-4" />
+                          </span>
+                        </button>
+                      </div>
+
                       {/* Profile Info & Email Setup */}
                       <form
                         onSubmit={handleSaveProfileInfo}
@@ -6320,7 +7126,16 @@ export default function App() {
                   </div>
 
                   {/* Withdraw Account & Fund Password Section */}
-                  {isWithdrawPage && (
+                  {isWithdrawPage && (() => {
+                    const activeWithdrawBoundAcc =
+                      (selectedBoundAccId
+                        ? userProfile.boundAccounts.find((b) => b.id === selectedBoundAccId)
+                        : null) ||
+                      boundForActiveGateway ||
+                      userProfile.boundAccounts[0] ||
+                      null;
+
+                    return (
                     <div className="space-y-3">
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
@@ -6336,7 +7151,7 @@ export default function App() {
                             }}
                             className="text-[10.5px] font-extrabold text-[#15803d] hover:underline"
                           >
-                            {boundForActiveGateway ? 'View Bound Account →' : 'Bind Account in Profile →'}
+                            {activeWithdrawBoundAcc ? 'Manage / Add Account →' : 'Bind Account in Profile →'}
                           </button>
                         </div>
 
@@ -6344,9 +7159,11 @@ export default function App() {
                           <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#3f5949] border-b border-[#edf3ee] pb-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <User className="w-4 h-4 text-[#16a34a] shrink-0" />
-                              <span className="truncate">{activeGateway?.name || "Touch 'n GO"}</span>
+                              <span className="truncate">
+                                {activeWithdrawBoundAcc?.bankName || activeGateway?.name || "Touch 'n GO"}
+                              </span>
                             </div>
-                            {boundForActiveGateway && (
+                            {activeWithdrawBoundAcc && (
                               <span className="px-2 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[10px] font-extrabold shrink-0 inline-flex items-center gap-1">
                                 <Lock className="w-2.5 h-2.5" /> Bound
                               </span>
@@ -6356,27 +7173,46 @@ export default function App() {
                         {userProfile.boundAccounts.length > 0 && (
                           <div className="mb-2">
                             <label className="text-[11px] font-bold text-[#3f5949] block mb-1">
-                              Select from Bound Accounts ({userProfile.boundAccounts.length})
+                              {tr(
+                                lang,
+                                `Withdrawal method (${userProfile.boundAccounts.length} linked)`,
+                                `Kaedah pengeluaran (${userProfile.boundAccounts.length} dipautkan)`
+                              )}
                             </label>
                             <select
-                              value={selectedBoundAccId}
-                              onChange={(e) => setSelectedBoundAccId(e.target.value)}
+                              value={activeWithdrawBoundAcc?.id || ''}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setSelectedBoundAccId(nextId);
+                                const matched = userProfile.boundAccounts.find((b) => b.id === nextId);
+                                if (matched) {
+                                  setSelectedGatewayId(matched.gatewayId);
+                                  setWithdrawAccountName(matched.accountName);
+                                  setWithdrawAccountNumber(matched.accountNumber);
+                                }
+                              }}
                               className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-white text-xs font-bold text-[#132a1c] outline-none"
                             >
-                              <option value="">-- Choose Bound Withdrawal Account --</option>
                               {userProfile.boundAccounts.map((acc) => (
                                 <option key={acc.id} value={acc.id}>
-                                  {acc.gatewayName} - {acc.accountName} ({acc.accountNumber})
+                                  {(acc.bankName || acc.gatewayName).toUpperCase()} · {maskAccountNumber(acc.accountNumber)} ({acc.accountName})
                                 </option>
                               ))}
                             </select>
                           </div>
                         )}
 
-                          {boundForActiveGateway ? (
+                          {activeWithdrawBoundAcc ? (
                             <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl px-3 py-2.5 space-y-0.5 text-xs">
-                              <p className="font-extrabold text-[#132a1c]">{boundForActiveGateway.accountName}</p>
-                              <p className="font-mono font-bold text-[#14532d]">{boundForActiveGateway.accountNumber}</p>
+                              <p className="font-extrabold text-[#14532d] uppercase tracking-wide text-[11px]">
+                                {activeWithdrawBoundAcc.bankName || activeWithdrawBoundAcc.gatewayName}
+                              </p>
+                              <p className="font-mono font-extrabold text-[#132a1c] text-[13px]">
+                                {maskAccountNumber(activeWithdrawBoundAcc.accountNumber)}
+                              </p>
+                              <p className="text-[10.5px] font-semibold text-[#4b6355]">
+                                {activeWithdrawBoundAcc.accountName} · {activeWithdrawBoundAcc.gatewayName}
+                              </p>
                             </div>
                           ) : (
                             <>
@@ -6408,13 +7244,10 @@ export default function App() {
                           {!userProfile.fundPassword && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setProfileTab('settings');
-                                navigateTo('profile');
-                              }}
+                              onClick={() => setShowSetFundPassModal(true)}
                               className="text-[10px] font-extrabold text-[#b45309] hover:underline"
                             >
-                              Set in Profile Settings →
+                              {tr(lang, 'Set Fund Password →', 'Tetapkan Kata Laluan →')}
                             </button>
                           )}
                         </div>
@@ -6430,7 +7263,8 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Amount Header + Balance Card */}
                   <div className="space-y-2.5">
@@ -6441,9 +7275,20 @@ export default function App() {
                           {isWithdrawPage ? 'Withdraw amount' : 'Deposit Amount'}
                         </label>
                       </div>
-                      <span className="text-[10.5px] font-bold text-[#5c7264] tabular-nums">
-                        Min: RM {(isWithdrawPage ? siteConfig.minWithdraw : siteConfig.minDeposit).toFixed(2)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10.5px] font-bold text-[#5c7264] tabular-nums">
+                          Min: RM {(isWithdrawPage ? siteConfig.minWithdraw : siteConfig.minDeposit).toFixed(2)}
+                        </span>
+                        {isWithdrawPage && walletBalance >= siteConfig.minWithdraw && (
+                          <button
+                            type="button"
+                            onClick={() => setAmountInput(walletBalance.toFixed(2))}
+                            className="px-2 py-0.5 rounded-lg bg-[#dcfce7] hover:bg-[#bbf7d0] border border-[#86efac] text-[10px] font-extrabold text-[#14532d] transition"
+                          >
+                            {tr(lang, 'Max', 'Semua')}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="bg-white border border-[#cde0d1] rounded-2xl px-3.5 py-2.5 flex items-center justify-between shadow-2xs">
@@ -6467,15 +7312,13 @@ export default function App() {
                       <input
                         type="number"
                         min="1"
-                        readOnly={isWithdrawPage}
+                        step="0.01"
                         value={amountInput}
-                        onChange={(e) => {
-                          if (!isWithdrawPage) setAmountInput(e.target.value);
-                        }}
+                        onChange={(e) => setAmountInput(e.target.value)}
                         className={`w-full text-xl font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums text-center pr-8 ${
-                          isWithdrawPage ? 'cursor-pointer select-none text-[#15803d]' : ''
+                          isWithdrawPage ? 'text-[#15803d]' : ''
                         }`}
-                        placeholder={isWithdrawPage ? 'Select preset amount below' : 'Enter amount'}
+                        placeholder={isWithdrawPage ? 'Enter amount or pick below' : 'Enter amount'}
                       />
                     </div>
 
@@ -6509,8 +7352,43 @@ export default function App() {
                     <h3 className="text-[12.5px] font-extrabold text-[#132a1c]">
                       {isWithdrawPage ? 'Withdraw To Method' : 'Select Malaysia Payment Gateway'}
                     </h3>
+
+                    {/* Deposit Channel Category Tabs (Video 2 Style — keeps all existing gateways intact) */}
+                    {!isWithdrawPage && (
+                      <div className="grid grid-cols-4 gap-1.5 bg-[#e3eee5] p-1 rounded-xl border border-[#cde0d1] text-[10.5px] font-extrabold">
+                        {[
+                          { id: 'all' as const, label: tr(lang, 'All', 'Semua') },
+                          { id: 'duitnow' as const, label: 'DuitNow QR' },
+                          { id: 'ewallet' as const, label: 'TNG / eWallet' },
+                          { id: 'bank' as const, label: 'FPX / Bank' }
+                        ].map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setDepositChannelTab(tab.id)}
+                            className={`py-1.5 px-1 rounded-lg truncate transition ${
+                              depositChannelTab === tab.id
+                                ? 'bg-[#14532d] text-white shadow-2xs'
+                                : 'text-[#3f5949] hover:bg-white/70'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="space-y-2">
-                      {enabledGateways.map((gw) => {
+                      {enabledGateways
+                        .filter((gw) => {
+                          if (isWithdrawPage || depositChannelTab === 'all') return true;
+                          if (depositChannelTab === 'duitnow') return gw.provider === 'duitnow';
+                          if (depositChannelTab === 'ewallet') {
+                            return gw.provider === 'tng' || gw.provider === 'boost';
+                          }
+                          return gw.provider === 'maybank' || gw.provider === 'bank';
+                        })
+                        .map((gw) => {
                         const active = activeGateway?.id === gw.id;
                         const boundMatch = userProfile.boundAccounts.find((b) => b.gatewayId === gw.id);
                         const iconKind =
@@ -6522,7 +7400,16 @@ export default function App() {
                         return (
                           <button
                             key={gw.id}
-                            onClick={() => setSelectedGatewayId(gw.id)}
+                            onClick={() => {
+                              setSelectedGatewayId(gw.id);
+                              if (isWithdrawPage) {
+                                setSelectedBoundAccId(boundMatch ? boundMatch.id : '');
+                                if (boundMatch) {
+                                  setWithdrawAccountName(boundMatch.accountName);
+                                  setWithdrawAccountNumber(boundMatch.accountNumber);
+                                }
+                              }
+                            }}
                             className={`w-full rounded-2xl px-3 py-2.5 border border-b-[3px] active:border-b active:translate-y-[2px] flex items-center justify-between transition-all ${
                               active
                                 ? 'bg-[#ecf7ee] border-[#16a34a] shadow-xs'
@@ -6556,9 +7443,9 @@ export default function App() {
                                 <span className="text-[10px] text-[#5c7264] block truncate">
                                   {isWithdrawPage
                                     ? boundMatch
-                                      ? `Bound: ${boundMatch.accountName} · ${boundMatch.accountNumber}`
+                                      ? `Bound: ${(boundMatch.bankName || boundMatch.accountName)} · ${maskAccountNumber(boundMatch.accountNumber)}`
                                       : 'Not bound yet — enter above or bind in Profile'
-                                    : `${gw.accountName} · ${gw.accountNumber}`}
+                                    : `${gw.accountName} · RM ${siteConfig.minDeposit} - 130K`}
                                 </span>
                               </div>
                             </div>
@@ -6580,15 +7467,31 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Auto-Amount Readiness Summary on Deposit */}
+                  {/* Video 2 Style You get / You pay Summary Box on Deposit */}
                   {!isWithdrawPage && activeGateway && (
-                    <div className="rounded-xl bg-[#f0fdf4] border border-[#bbf7d0] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#14532d] tabular-nums">
-                      <span className="font-bold truncate">
-                        Auto-Fill QR via {activeGateway.name}
-                      </span>
-                      <span className="font-extrabold whitespace-nowrap shrink-0">
-                        RM {(Number(amountInput) || 0).toFixed(2)} · {siteConfig.requireDepositApproval ? 'Admin Review' : 'Instant Approve'}
-                      </span>
+                    <div className="rounded-2xl bg-[#f0fdf4] border border-[#86efac] p-3 space-y-1.5 text-[11.5px] text-[#14532d] tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#4b6355]">
+                          {tr(lang, 'You get (Wallet Credit)', 'Anda terima (Kredit Dompet)')}
+                        </span>
+                        <strong className="text-[13px] font-extrabold text-[#15803d]">
+                          RM {(Number(amountInput) || 0).toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#4b6355]">
+                          {tr(lang, 'You pay via', 'Anda bayar melalui')} {activeGateway.name}
+                        </span>
+                        <strong className="text-[13px] font-extrabold text-[#132a1c]">
+                          RM {(Number(amountInput) || 0).toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="pt-1 border-t border-[#bbf7d0] flex items-center justify-between text-[10px] font-bold">
+                        <span className="truncate">Auto-Fill QR · Zero Fee</span>
+                        <span className="whitespace-nowrap shrink-0">
+                          {siteConfig.requireDepositApproval ? 'Admin / Webhook Verify' : 'Instant Approve'}
+                        </span>
+                      </div>
                     </div>
                   )}
 
@@ -6599,7 +7502,9 @@ export default function App() {
                   >
                     <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
                     <span className="relative">
-                      {isWithdrawPage ? 'Submit' : 'Proceed to Auto-Amount Deposit QR'}
+                      {isWithdrawPage
+                        ? tr(lang, 'Submit', 'Hantar')
+                        : `${tr(lang, 'Deposit', 'Deposit')} RM ${(Number(amountInput) || 0).toFixed(2)} · Auto-Amount QR`}
                     </span>
                   </button>
 
@@ -6715,53 +7620,53 @@ export default function App() {
           )}
         </div>
 
-        {/* ==================== 2D TACTILE BOTTOM NAVIGATION DOCK ==================== */}
+        {/* ==================== 3D COLORED TACTILE BOTTOM NAVIGATION DOCK ==================== */}
         {screen !== 'payment' && screen !== 'deposit' && screen !== 'withdraw' && (
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] md:max-w-[540px] h-[78px] bg-white/95 backdrop-blur-md border-t-2 border-[#c6e0cc] px-2.5 flex items-center justify-around z-30 shadow-[0_-6px_24px_rgba(19,42,28,0.08)]">
+        <nav className="rgf-nav-dock fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[480px] md:max-w-[540px] h-[74px] bg-gradient-to-b from-white/95 to-[#edf6f0]/98 backdrop-blur-md border-t-2 border-[#a7d7b8] px-2 flex items-center justify-around z-30 shadow-[0_-8px_28px_rgba(19,42,28,0.14)]">
           <button
             onClick={() => navigateTo('home')}
-            className={`min-w-[58px] min-h-[48px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:translate-y-[2px] ${
+            className={`rgf-nav-3d min-w-[60px] min-h-[50px] px-2 py-1 rounded-2xl border border-b-[4px] flex flex-col items-center justify-center gap-0.5 active:translate-y-[2px] active:border-b transition-all ${
               screen === 'home'
-                ? 'bg-[#edf8ef] border border-[#b8dfc0] border-b-[3px] border-b-[#16a34a] text-[#14532d] font-extrabold'
-                : 'text-[#64796c] hover:text-[#132a1c] font-semibold'
+                ? 'rgf-nav-3d-active bg-gradient-to-b from-[#22c55e] to-[#15803d] border-[#4ade80] border-b-[#052e16] text-white font-black'
+                : 'bg-gradient-to-b from-[#f0fdf4] to-[#dcfce7] border-[#86efac] border-b-[#16a34a]/70 text-[#14532d] hover:brightness-105 font-extrabold'
             }`}
           >
             <BottomNav2DIcon tab="home" active={screen === 'home'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">{t.home}</span>
+            <span className="text-[9.5px] leading-none whitespace-nowrap">{t.home}</span>
           </button>
 
           <button
             onClick={() => navigateTo('income')}
-            className={`min-w-[58px] min-h-[48px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:translate-y-[2px] ${
+            className={`rgf-nav-3d min-w-[60px] min-h-[50px] px-2 py-1 rounded-2xl border border-b-[4px] flex flex-col items-center justify-center gap-0.5 active:translate-y-[2px] active:border-b transition-all ${
               screen === 'income'
-                ? 'bg-[#edf8ef] border border-[#b8dfc0] border-b-[3px] border-b-[#16a34a] text-[#14532d] font-extrabold'
-                : 'text-[#64796c] hover:text-[#132a1c] font-semibold'
+                ? 'rgf-nav-3d-active bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-[#7dd3fc] border-b-[#082f49] text-white font-black'
+                : 'bg-gradient-to-b from-[#f0f9ff] to-[#e0f2fe] border-[#7dd3fc] border-b-[#0284c7]/70 text-[#0c4a6e] hover:brightness-105 font-extrabold'
             }`}
           >
             <BottomNav2DIcon tab="income" active={screen === 'income'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">{t.income}</span>
+            <span className="text-[9.5px] leading-none whitespace-nowrap">{t.income}</span>
           </button>
 
-          {/* Center Animated 2D Spinning Royal Goat Medallion Button with Daily Task Label */}
+          {/* Center Floating 3D Animated Royal Goat Medallion */}
           <button
             onClick={() => navigateTo('tasks')}
             aria-label={t.dailyTask}
-            className="flex flex-col items-center justify-center -mt-3.5 group active:translate-y-[2px] transition-transform"
+            className="flex flex-col items-center justify-center -mt-4 group active:translate-y-[2px] transition-transform"
           >
             <div
-              className={`w-[58px] h-[58px] rounded-full p-0.5 transition-transform duration-150 group-hover:scale-105 ${
+              className={`w-[58px] h-[58px] rounded-full p-0.5 rgf-medallion-glow transition-transform duration-200 group-hover:scale-110 ${
                 screen === 'tasks' || screen === 'processing'
-                  ? 'drop-shadow-[0_6px_14px_rgba(22,163,74,0.45)]'
-                  : 'drop-shadow-[0_5px_12px_rgba(20,83,45,0.3)]'
+                  ? 'scale-105 ring-2 ring-[#facc15]'
+                  : ''
               }`}
             >
               <DailyTaskGoatMedallion2D active={screen === 'tasks' || screen === 'processing'} />
             </div>
             <span
-              className={`text-[10px] leading-none whitespace-nowrap mt-0.5 ${
+              className={`text-[9px] leading-none whitespace-nowrap mt-0.5 px-2 py-0.5 rounded-full border-b-2 shadow-2xs font-black ${
                 screen === 'tasks' || screen === 'processing'
-                  ? 'text-[#14532d] font-extrabold'
-                  : 'text-[#3f5949] font-extrabold'
+                  ? 'bg-gradient-to-b from-[#22c55e] to-[#14532d] border-[#052e16] text-white'
+                  : 'bg-gradient-to-b from-[#fef08a] to-[#facc15] border-[#a16207] text-[#451a03]'
               }`}
             >
               {t.dailyTask}
@@ -6770,26 +7675,26 @@ export default function App() {
 
           <button
             onClick={() => navigateTo('ranch')}
-            className={`min-w-[58px] min-h-[48px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:translate-y-[2px] ${
+            className={`rgf-nav-3d min-w-[60px] min-h-[50px] px-2 py-1 rounded-2xl border border-b-[4px] flex flex-col items-center justify-center gap-0.5 active:translate-y-[2px] active:border-b transition-all ${
               screen === 'ranch'
-                ? 'bg-[#fefce8] border border-[#fde047] border-b-[3px] border-b-[#eab308] text-[#14532d] font-extrabold'
-                : 'text-[#64796c] hover:text-[#132a1c] font-semibold'
+                ? 'rgf-nav-3d-active bg-gradient-to-b from-[#facc15] to-[#d97706] border-[#fef08a] border-b-[#78350f] text-[#451a03] font-black'
+                : 'bg-gradient-to-b from-[#fffbeb] to-[#fef3c7] border-[#fcd34d] border-b-[#d97706]/70 text-[#78350f] hover:brightness-105 font-extrabold'
             }`}
           >
             <BottomNav2DIcon tab="ranch" active={screen === 'ranch'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">{t.ranch}</span>
+            <span className="text-[9.5px] leading-none whitespace-nowrap">{t.ranch}</span>
           </button>
 
           <button
             onClick={() => navigateTo('profile')}
-            className={`min-w-[58px] min-h-[48px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:translate-y-[2px] ${
+            className={`rgf-nav-3d min-w-[60px] min-h-[50px] px-2 py-1 rounded-2xl border border-b-[4px] flex flex-col items-center justify-center gap-0.5 active:translate-y-[2px] active:border-b transition-all ${
               screen === 'profile'
-                ? 'bg-[#edf8ef] border border-[#b8dfc0] border-b-[3px] border-b-[#16a34a] text-[#14532d] font-extrabold'
-                : 'text-[#64796c] hover:text-[#132a1c] font-semibold'
+                ? 'rgf-nav-3d-active bg-gradient-to-b from-[#8b5cf6] to-[#6d28d9] border-[#c4b5fd] border-b-[#2e1065] text-white font-black'
+                : 'bg-gradient-to-b from-[#f5f3ff] to-[#ede9fe] border-[#c4b5fd] border-b-[#7c3aed]/70 text-[#4c1d95] hover:brightness-105 font-extrabold'
             }`}
           >
             <BottomNav2DIcon tab="my" active={screen === 'profile'} />
-            <span className="text-[10px] leading-none whitespace-nowrap">{t.my}</span>
+            <span className="text-[9.5px] leading-none whitespace-nowrap">{t.my}</span>
           </button>
         </nav>
         )}
@@ -7017,41 +7922,113 @@ export default function App() {
           );
         })()}
 
-        {/* About Us Modal */}
+        {/* About Us Modal (Expanded Flagship Story + Colorful Banners + Licences) */}
         {activeModal === 'about' && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white w-full sm:max-w-[360px] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#e4ece6] pb-3">
-                <h3 className="text-sm font-extrabold text-[#132a1c]">About RGF · Royal Goat Farm</h3>
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white w-full sm:max-w-[430px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[90vh] flex flex-col animate-pop-in">
+              {/* Bright Pastel Glossy Header */}
+              <div className="px-4 py-3.5 bg-gradient-to-r from-[#ecfdf5] via-white to-[#eff6ff] border-b-2 border-[#86efac] text-[#064e3b] flex items-center justify-between gap-2 shrink-0 relative overflow-hidden">
+                <span className="rgf-sheen-fast" aria-hidden="true" />
+                <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={LOGOS.darkGreenGold}
+                    alt="RGF Crest"
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover border-2 border-[#fbbf24] shrink-0 shadow-xs"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="text-[14px] font-black leading-tight text-[#065f46] truncate">
+                      About RGF · Royal Goat Farm
+                    </h3>
+                    <p className="text-[10px] text-[#15803d] font-semibold truncate">
+                      Heritage · Sustainability · Official Licences
+                    </p>
+                  </div>
+                </div>
                 <button
                   onClick={() => setActiveModal(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[#edf4ee] flex items-center justify-center text-[#5c7264]"
+                  className="relative z-10 w-8 h-8 rounded-full bg-[#f0fdf4] hover:bg-[#dcfce7] border border-[#86efac] flex items-center justify-center text-[#065f46] shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex justify-center gap-3">
-                <img
-                  src={LOGOS.emeraldCrown}
-                  alt="RGF Royal Goat Farm"
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-full object-cover border border-[#dce6de]"
-                />
-                <img
-                  src={LOGOS.darkGreenGold}
-                  alt="RGF Royal Goat Farm Seal"
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-full object-cover border border-[#dce6de]"
-                />
-              </div>
-              <div className="space-y-2.5 text-xs text-[#3f5949] leading-relaxed">
-                <p>
-                  <strong>RGF · Royal Goat Farm</strong> (Healthy Goat • Fresh Milk • Prosperous Farm) operates sustainable dairy &amp; pedigree goat ranches across verified agricultural estates.
-                </p>
-                <p>
-                  Members participate in daily Suapan feeding verification tasks and co-own healthy goat herds generating transparent daily returns up to 14.5% APY.
-                </p>
-                <div className="rounded-2xl overflow-hidden border border-[#dce6de] bg-[#f7f9f5] p-1.5 space-y-2">
+
+              {/* Scrollable Rich Story Content */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-gradient-to-b from-[#f0fdf4] via-white to-[#f5f3ff]/50">
+                {/* Unique Panorama Hero Banner (Bright & Crystal Clear) */}
+                <div className="relative rounded-2xl overflow-hidden border border-[#4ade80] border-b-[4px] border-b-[#16a34a] shadow-sm bg-white">
+                  <img
+                    src={LOGOS.digitalFarmPanorama}
+                    alt="RGF Digital Farm Panorama"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-44 object-cover"
+                  />
+                  <span className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-gradient-to-b from-[#fef9c3] to-[#fde047] border border-[#f59e0b] text-[#78350f] text-[9px] font-black shadow-sm">
+                    EST. MALAYSIA
+                  </span>
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 rounded-xl bg-white/92 backdrop-blur-xs border border-[#86efac] px-3 py-2 shadow-sm">
+                    <p className="text-[13px] font-black text-[#065f46] leading-snug">
+                      Healthy Goat • Fresh Milk • Prosperous Farm
+                    </p>
+                    <p className="text-[10px] text-[#3f5949] font-semibold leading-snug">
+                      Solar-powered automated dairy barns serving members nationwide
+                    </p>
+                  </div>
+                </div>
+
+                {/* 4 Colorful Milestone Tiles */}
+                <div className="grid grid-cols-2 gap-2 text-center">
+                  <div className="rounded-xl bg-gradient-to-b from-[#dcfce7] to-white border border-[#86efac] border-b-[3px] p-2.5">
+                    <strong className="text-[14px] font-black text-[#14532d] block">24,500+</strong>
+                    <span className="text-[10px] font-bold text-[#166534]">Verified Active Goats</span>
+                  </div>
+                  <div className="rounded-xl bg-gradient-to-b from-[#e0f2fe] to-white border border-[#7dd3fc] border-b-[3px] p-2.5">
+                    <strong className="text-[14px] font-black text-[#0c4a6e] block">10+ Fleet</strong>
+                    <span className="text-[10px] font-bold text-[#0369a1]">Chilled Milk Vans</span>
+                  </div>
+                  <div className="rounded-xl bg-gradient-to-b from-[#fef3c7] to-white border border-[#fcd34d] border-b-[3px] p-2.5">
+                    <strong className="text-[14px] font-black text-[#78350f] block">365-Day</strong>
+                    <span className="text-[10px] font-bold text-[#b45309]">Contract Stability</span>
+                  </div>
+                  <div className="rounded-xl bg-gradient-to-b from-[#ede9fe] to-white border border-[#c4b5fd] border-b-[3px] p-2.5">
+                    <strong className="text-[14px] font-black text-[#4c1d95] block">24/7 Live</strong>
+                    <span className="text-[10px] font-bold text-[#6d28d9]">Support &amp; Audits</span>
+                  </div>
+                </div>
+
+                {/* Long Detailed Story Sections */}
+                <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 space-y-2.5 text-[11.5px] text-[#1f3d2b] leading-relaxed shadow-2xs">
+                  <h4 className="text-[12.5px] font-black rgf-magic-emerald">
+                    1. Our Heritage &amp; Modern Vision
+                  </h4>
+                  <p>
+                    <strong>RGF · Royal Goat Farm</strong> was founded with one clear mission: to modernize sustainable goat agriculture in Malaysia while giving everyday digital partners direct access to transparent livestock income. By uniting pedigree farming expertise with solar-assisted climate barns and digital herd tracking, RGF ensures every animal receives clean pasture, balanced herbal silage, and regular veterinary oversight.
+                  </p>
+                  <h4 className="text-[12.5px] font-black rgf-magic-royal pt-1">
+                    2. Pedigree Boer &amp; Saanen Dairy Excellence
+                  </h4>
+                  <p>
+                    Across our licensed estates, we cultivate high-yield <strong>Saanen</strong> dairy goats alongside hardy <strong>Boer</strong> and <strong>Jamnapari</strong> breeding flocks. Our automated stainless milking bays keep milk chilled immediately from collection to cold-chain delivery vans, maintaining strict Grade-A freshness standards every morning and evening.
+                  </p>
+                  <h4 className="text-[12.5px] font-black rgf-magic-emerald pt-1">
+                    3. Transparent Daily Tasks &amp; Career Ladder
+                  </h4>
+                  <p>
+                    Members participate directly through daily <strong>Suapan</strong> feeding verification rounds, earning scheduled daily settlements from <strong>Intern</strong> starter trials all the way through <strong>R6 Imperial Dairy</strong> packages. Active community builders can also qualify for our 6-tier Moderator &amp; Partner career ladder, earning monthly leadership salaries alongside team referral commissions.
+                  </p>
+                </div>
+
+                {/* Extra Bright Pastel Banner: Security & Verified Docs */}
+                <div className="rounded-2xl bg-gradient-to-b from-white via-[#eef2ff] to-[#dcfce7] border border-[#818cf8] border-b-[3.5px] border-b-[#4f46e5] p-3 text-[#1e1b4b] flex items-center gap-2.5 shadow-2xs">
+                  <span className="w-9 h-9 rounded-xl bg-[#e0e7ff] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-[#4338ca]" />
+                  </span>
+                  <p className="text-[10.5px] font-bold leading-snug">
+                    Official Farm Operation Licence <strong>RGF-2030-001</strong> (Valid 2027–2030) &amp; Published Staff Payout Schedule <strong>RGF-FN-2027-001</strong>.
+                  </p>
+                </div>
+
+                <div className="rounded-2xl overflow-hidden border border-[#cde0d1] bg-white p-2 space-y-2.5 shadow-2xs">
                   <img
                     src={LOGOS.staffScheduleNotice}
                     alt="RGF Jadual Pengeluaran Staf RS"
@@ -7071,17 +8048,16 @@ export default function App() {
                     Official Farm Operation Licence · No. RGF-2030-001 (Valid 2027–2030)
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-[#14532d] font-bold bg-[#edf6ef] p-2.5 rounded-xl">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>24,500+ Active Goats Verified &amp; Insured</span>
-                </div>
               </div>
-              <button
-                onClick={() => setActiveModal(null)}
-                className="w-full bg-[#14532d] text-white font-bold text-xs py-3 rounded-xl"
-              >
-                Close
-              </button>
+
+              <div className="p-3.5 bg-white border-t border-[#e4ece6] shrink-0">
+                <button
+                  onClick={() => setActiveModal(null)}
+                  className="w-full bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border border-[#4ade80] border-b-[3.5px] border-b-[#16a34a] text-[#065f46] font-black text-xs py-3 rounded-xl active:translate-y-[1px] transition shadow-2xs"
+                >
+                  Close Story &amp; Return
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -7542,6 +8518,54 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+        {/* Guided Withdrawal Setup Modals (Video 1: Tips -> Fund Password -> Real-Name Auth -> Malaysian Bank Picker) */}
+        {withdrawTipKind && (
+          <WithdrawTipModal
+            lang={lang}
+            kind={withdrawTipKind}
+            onCancel={() => setWithdrawTipKind(null)}
+            onConfirm={() => {
+              const kind = withdrawTipKind;
+              setWithdrawTipKind(null);
+              if (kind === 'no_fund_password') {
+                setShowSetFundPassModal(true);
+              } else {
+                setProfileTab('binding');
+                navigateTo('profile');
+                if (!userProfile.realNameVerified) {
+                  setShowRealNameModal(true);
+                }
+              }
+            }}
+          />
+        )}
+
+        {showSetFundPassModal && (
+          <SetFundPasswordModal
+            lang={lang}
+            hasExisting={Boolean(userProfile.fundPassword)}
+            onClose={() => setShowSetFundPassModal(false)}
+            onSave={handleSaveFundPasswordDirect}
+          />
+        )}
+
+        {showRealNameModal && (
+          <RealNameAuthModal
+            lang={lang}
+            initialName={userProfile.realName || ''}
+            onClose={() => setShowRealNameModal(false)}
+            onSaveRealName={handleSaveRealName}
+          />
+        )}
+
+        {showBankPicker && (
+          <BankPickerModal
+            lang={lang}
+            selectedBankName={bindBankName}
+            onSelect={(bank) => setBindBankName(bank.name)}
+            onClose={() => setShowBankPicker(false)}
+          />
         )}
       </div>
     </div>

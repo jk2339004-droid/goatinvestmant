@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FileImage,
   Globe,
   Loader2,
@@ -15,6 +16,7 @@ import {
   RefreshCw,
   ScanLine,
   ShieldAlert,
+  Smartphone,
   Upload,
   Wallet,
   XCircle
@@ -41,6 +43,7 @@ import {
   fetchServerOrder,
   ServerMerchantOrder
 } from '../utils/merchantApi';
+import { isSafeExternalHttpsUrl } from '../utils/banks';
 
 interface PaymentProcessPageProps {
   orderId: string;
@@ -295,9 +298,6 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           onServerOrderPaid?.(order);
         }
         setPaymentPhase('success');
-        window.setTimeout(() => {
-          onFinishOrder('profile');
-        }, 2000);
         return;
       }
 
@@ -401,10 +401,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     ) {
       setPaymentPhase('success');
       setLastCheckedLabel('Confirmed · Paid');
-      const timer = window.setTimeout(() => {
-        onFinishOrder('profile');
-      }, 2200);
-      return () => window.clearTimeout(timer);
+      return;
     }
     if (matchedTrackedRequest.status === 'rejected' && paymentPhase === 'tracking') {
       setPaymentPhase('rejected');
@@ -647,7 +644,15 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   }
 
   const theme = getProviderTheme(selectedGateway.provider);
-  const activeQrSrc = selectedGateway.qrImageSrc?.trim() || qrDataUrl;
+  // CRITICAL: Prefer the dynamically generated EMVCo QR (Tag 01=12, Tag 54=exact RM amount, valid CRC16)
+  // so Touch 'n Go / DuitNow / MAE / CIMB / Boost automatically pre-fill the selected deposit amount on scan.
+  const activeQrSrc =
+    selectedGateway.preferDynamicAmountQr !== false && qrDataUrl
+      ? qrDataUrl
+      : selectedGateway.qrImageSrc?.trim() || qrDataUrl;
+  const hasLiveHostedRedirect = Boolean(
+    serverOrder?.hostedGatewayConfigured && isSafeExternalHttpsUrl(serverOrder?.checkoutUrl)
+  );
 
   return (
     <div className="space-y-3.5 pb-8 relative">
@@ -731,29 +736,94 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
 
             {paymentPhase === 'success' && (
               <>
-                <div className="w-14 h-14 rounded-2xl bg-[#16a34a] text-white flex items-center justify-center mx-auto shadow-md">
-                  <CheckCircle2 className="w-8 h-8" />
+                {/* 3-Step Completed Progress Stepper */}
+                <div className="flex items-center justify-between gap-1 text-[9.5px] font-black uppercase tracking-wide px-1">
+                  <div className="flex flex-col items-center gap-1 text-[#15803d]">
+                    <span className="w-6 h-6 rounded-full bg-[#16a34a] text-white flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                    <span>Order</span>
+                  </div>
+                  <div className="flex-1 h-0.5 bg-[#16a34a] mb-4" />
+                  <div className="flex flex-col items-center gap-1 text-[#15803d]">
+                    <span className="w-6 h-6 rounded-full bg-[#16a34a] text-white flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                    <span>Authorize</span>
+                  </div>
+                  <div className="flex-1 h-0.5 bg-[#16a34a] mb-4" />
+                  <div className="flex flex-col items-center gap-1 text-[#15803d]">
+                    <span className="w-6 h-6 rounded-full bg-[#16a34a] text-white flex items-center justify-center">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                    <span>Result</span>
+                  </div>
+                </div>
+
+                <div className="w-14 h-14 rounded-full bg-[#16a34a] text-white flex items-center justify-center mx-auto shadow-md">
+                  <CheckCircle2 className="w-9 h-9" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-[#14532d]">
-                    Payment Successful &amp; Credited!
-                  </h3>
-                  <p className="text-[11px] text-[#15803d] font-bold mt-0.5">
-                    Auto-Balance Tracker Confirmed Settlement
+                  <p className="text-[11px] font-extrabold text-[#15803d] uppercase tracking-wider">
+                    Transaction Successful
+                  </p>
+                  <p className="text-[28px] font-extrabold text-[#132a1c] tabular-nums leading-tight mt-0.5">
+                    MYR {amount.toFixed(2)}
                   </p>
                 </div>
-                <div className="bg-[#f4faf5] border border-[#86efac] rounded-2xl p-3 text-left text-xs space-y-1.5 tabular-nums">
-                  <p className="font-extrabold text-[#132a1c]">
-                    +RM {amount.toFixed(2)} credited to {memberId}
-                  </p>
-                  <p className="text-[11px] text-[#4b6355]">
-                    Updated Wallet Balance:{' '}
-                    <strong className="text-[#15803d]">RM {walletBalance.toFixed(2)}</strong>
-                  </p>
-                  <p className="text-[10.5px] text-[#15803d] font-bold pt-0.5">
-                    Opening your Wallet now...
-                  </p>
+
+                <div className="bg-[#f4faf5] border border-[#86efac] rounded-2xl p-3 text-left text-[11.5px] space-y-1.5 tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#5c7264]">Order ID</span>
+                    <strong className="font-mono text-[#132a1c] truncate">{orderId}</strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#5c7264]">Reference No.</span>
+                    <strong className="font-mono text-[#132a1c] truncate">
+                      {serverOrder?.providerRef ||
+                        serverOrder?.reference ||
+                        referenceNote.trim() ||
+                        `MERCH-${orderId}`}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#5c7264]">Payment Method</span>
+                    <strong className="text-[#132a1c] truncate">{selectedGateway.name}</strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#5c7264]">Transaction Time</span>
+                    <strong className="text-[#132a1c]">
+                      {new Date(serverOrder?.paidAt || Date.now()).toLocaleString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#5c7264]">Verified Via</span>
+                    <strong className="text-[#15803d]">
+                      {serverOrder?.approvalSource === 'webhook'
+                        ? 'Gateway Webhook'
+                        : 'Verified Settlement'}
+                    </strong>
+                  </div>
+                  <div className="pt-1.5 mt-1 border-t border-[#bbf7d0] flex items-center justify-between gap-2">
+                    <span className="text-[#14532d] font-bold">Updated Wallet</span>
+                    <strong className="text-[#15803d] text-[13px]">
+                      RM {walletBalance.toFixed(2)}
+                    </strong>
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => onFinishOrder('profile')}
+                  className="w-full min-h-[46px] rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] text-white text-[13px] font-extrabold transition"
+                >
+                  Return to Merchant / My Wallet
+                </button>
               </>
             )}
 
@@ -807,6 +877,92 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       </div>
 
       <div className="px-4 space-y-3.5">
+        {/* Hosted Checkout 3-Step Progress Stepper (Order -> Authorize -> Result) */}
+        <div className="bg-white border border-[#cde0d1] rounded-2xl px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wide">
+            <div className="flex flex-col items-center gap-1 text-[#15803d]">
+              <span className="w-6 h-6 rounded-full bg-[#16a34a] text-white flex items-center justify-center">
+                {paymentPhase === 'idle' ? '1' : <Check className="w-3.5 h-3.5 stroke-[3]" />}
+              </span>
+              <span>Order</span>
+            </div>
+            <div
+              className={`flex-1 h-0.5 mb-4 rounded-full ${
+                paymentPhase !== 'idle' ? 'bg-[#16a34a]' : 'bg-[#dbe7dd]'
+              }`}
+            />
+            <div
+              className={`flex flex-col items-center gap-1 ${
+                paymentPhase === 'idle'
+                  ? 'text-[#14532d]'
+                  : paymentPhase === 'tracking' || paymentPhase === 'verifying'
+                  ? 'text-[#b45309]'
+                  : 'text-[#15803d]'
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                  paymentPhase === 'idle'
+                    ? 'bg-[#dcfce7] text-[#15803d] border border-[#86efac]'
+                    : paymentPhase === 'tracking' || paymentPhase === 'verifying'
+                    ? 'bg-[#f59e0b] text-white'
+                    : 'bg-[#16a34a] text-white'
+                }`}
+              >
+                {paymentPhase === 'success' ? (
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                ) : (
+                  '2'
+                )}
+              </span>
+              <span>Authorize</span>
+            </div>
+            <div
+              className={`flex-1 h-0.5 mb-4 rounded-full ${
+                paymentPhase === 'success' ? 'bg-[#16a34a]' : 'bg-[#dbe7dd]'
+              }`}
+            />
+            <div
+              className={`flex flex-col items-center gap-1 ${
+                paymentPhase === 'success' ? 'text-[#15803d]' : 'text-[#94a3b8]'
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                  paymentPhase === 'success'
+                    ? 'bg-[#16a34a] text-white'
+                    : 'bg-[#eef3ec] text-[#64796c]'
+                }`}
+              >
+                {paymentPhase === 'success' ? (
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                ) : (
+                  '3'
+                )}
+              </span>
+              <span>Result</span>
+            </div>
+          </div>
+
+          <div className="mt-2.5 pt-2 border-t border-[#edf3ee] grid grid-cols-2 gap-2 text-[10.5px] tabular-nums">
+            <div className="min-w-0">
+              <span className="text-[#64796c] block">Order ID</span>
+              <strong className="font-mono text-[#132a1c] truncate block">{orderId}</strong>
+            </div>
+            <div className="text-right min-w-0">
+              <span className="text-[#64796c] block">Issue Date</span>
+              <strong className="text-[#132a1c] truncate block">
+                {new Date(serverOrder?.createdAt || Date.now()).toLocaleString('en-GB', {
+                  day: '2-digit',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })}
+              </strong>
+            </div>
+          </div>
+        </div>
+
         {/* Live User Wallet & After-Deposit Summary */}
         <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 flex items-center justify-between gap-3 tabular-nums">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -991,143 +1147,52 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
               </div>
             ) : (
               <>
-                <div
-                  className={`relative p-3.5 rounded-2xl border-2 ${theme.frameBg} ${theme.frameBorder} w-full max-w-[300px] shadow-xs`}
-                >
-                  <div className="rgf-qr-safe bg-white rounded-xl p-3 border border-[#e2e8f0] relative">
-                    <div className="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-[#f1f5f9]">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <img
-                          src={
-                            selectedGateway.provider === 'duitnow'
-                              ? LOGOS.duitnowLogo
-                              : selectedGateway.provider === 'tng'
-                              ? LOGOS.tngLogo
-                              : LOGOS.darkGreenGold
-                          }
-                          alt={selectedGateway.name}
-                          className="w-5 h-5 rounded object-cover shrink-0"
-                        />
-                        <span className="text-[11px] font-extrabold text-[#0f172a] truncate">
-                          {selectedGateway.accountName}
-                        </span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded bg-[#dcfce7] text-[#15803d] text-[9.5px] font-black whitespace-nowrap shrink-0">
-                        AUTO RM {amount.toFixed(2)}
+                {/* Clean Pink Malaysia National QR Card (Dynamic Auto-Amount EMVCo QR) */}
+                <div className="w-full max-w-[300px] rounded-3xl bg-gradient-to-b from-[#e11d48] to-[#db2777] p-3.5 shadow-md">
+                  <div className="rgf-qr-safe bg-white rounded-2xl p-3 flex flex-col items-center">
+                    <div className="w-full flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[10.5px] font-extrabold text-[#0f172a] truncate">
+                        {selectedGateway.accountName}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[#dcfce7] text-[#15803d] text-[9.5px] font-black whitespace-nowrap shrink-0 tabular-nums">
+                        RM {amount.toFixed(2)}
                       </span>
                     </div>
 
                     {activeQrSrc ? (
-                      <div className="relative inline-block">
-                        <img
-                          src={activeQrSrc}
-                          alt={`${selectedGateway.name} Official QR Code for RM ${amount.toFixed(2)}`}
-                          className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
-                        />
-                      </div>
+                      <img
+                        src={activeQrSrc}
+                        alt={`Malaysia National QR for RM ${amount.toFixed(2)}`}
+                        className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
+                      />
                     ) : (
                       <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
-                        Preparing Official Merchant QR...
+                        Preparing QR...
                       </div>
                     )}
-
-                    <div className="mt-2.5 py-2 px-3 rounded-xl bg-gradient-to-r from-[#be123c] to-[#d81b60] text-white text-[11px] font-extrabold tracking-wide tabular-nums shadow-2xs">
-                      {`OFFICIAL MERCHANT QR · RM ${amount.toFixed(2)}`}
-                    </div>
                   </div>
-                  <p className="mt-2 text-[11px] font-mono font-extrabold text-[#1e3a8a]">
-                    Merchant ID: {selectedGateway.accountNumber}
+                  <p className="mt-2.5 text-center text-[13px] font-extrabold tracking-widest text-white uppercase">
+                    MALAYSIA NATIONAL QR
+                  </p>
+                  <p className="mt-0.5 text-center text-[11px] font-mono font-bold text-white/90">
+                    ID: {selectedGateway.accountNumber} · RM {amount.toFixed(2)}
                   </p>
                 </div>
 
-                {/* Live EMVCo Auto-Amount Verification Strip */}
-                {parsedQrInfo && (
-                  <div className="w-full bg-[#f4faf5] border border-[#b8dfc0] rounded-xl p-3 text-left space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-extrabold text-[#14532d]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <ScanLine className="w-3.5 h-3.5 text-[#16a34a]" />
-                        <span>
-                          TNG / DuitNow Auto-Fill: RM {parsedQrInfo.amount || amount.toFixed(2)}
-                        </span>
-                      </span>
-                      <span className="text-[#15803d]">
-                        {parsedQrInfo.crcValid && parsedQrInfo.isDynamic
-                          ? 'Dynamic Tag 54 ✓'
-                          : 'Ready'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#3f5949] tabular-nums leading-snug">
-                      Payee: <strong>{parsedQrInfo.merchantName}</strong> · ID:{' '}
-                      <strong className="font-mono">{parsedQrInfo.accountId}</strong> · Auto-Amount:{' '}
-                      <strong className="text-[#15803d]">
-                        {parsedQrInfo.currency} {parsedQrInfo.amount || amount.toFixed(2)}
-                      </strong>
-                    </p>
-                  </div>
+                {/* Live Hosted Gateway Button (Shown ONLY when real merchant HOSTED_CHECKOUT_URL is configured) */}
+                {hasLiveHostedRedirect && serverOrder?.checkoutUrl && (
+                  <a
+                    href={serverOrder.checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[44px] rounded-xl bg-[#005abe] hover:bg-[#004596] border-b-[3px] border-[#002f6c] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 transition"
+                  >
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Open Touch &apos;n Go eWallet / Pay Now</span>
+                  </a>
                 )}
 
-            <div className="w-full bg-gradient-to-br from-[#ecfdf5] to-[#fefce8] border border-[#86efac] rounded-2xl p-3 text-left space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#14532d]">
-                      <Radio className="w-3.5 h-3.5 text-[#16a34a] animate-pulse shrink-0" />
-                      <span>
-                        {serverOrder?.status === 'pending' ||
-                        matchedTrackedRequest?.status === 'pending'
-                          ? 'Order Pending Verification'
-                          : serverLive
-                          ? 'Merchant Server Live (SSE)'
-                          : 'Auto-Merchant Listener Active'}
-                      </span>
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold ${
-                        serverOrder?.status === 'pending' ||
-                        matchedTrackedRequest?.status === 'pending'
-                          ? 'bg-[#f59e0b] text-white'
-                          : serverLive
-                          ? 'bg-[#16a34a] text-white'
-                          : 'bg-[#14532d] text-[#fef08a]'
-                      }`}
-                    >
-                      {serverOrder?.status === 'pending' ||
-                      matchedTrackedRequest?.status === 'pending'
-                        ? 'PENDING'
-                        : serverLive
-                        ? 'LIVE'
-                        : 'AUTO-TRACK'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#3f5949] leading-snug font-semibold">
-                    {trackerStatusText}
-                  </p>
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[10px] font-mono font-bold text-[#15803d] truncate">
-                      {lastCheckedLabel}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isCheckingStatus}
-                      onClick={() => void handleManualStatusCheck()}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-[#86efac] text-[10px] font-extrabold text-[#14532d] hover:bg-[#dcfce7] shrink-0"
-                    >
-                      <RefreshCw
-                        className={`w-3 h-3 ${isCheckingStatus ? 'animate-spin' : ''}`}
-                      />
-                      <span>{isCheckingStatus ? 'Checking...' : 'Check Status'}</span>
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[9.5px] font-bold text-[#14532d]">
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">
-                      <Globe className="w-2.5 h-2.5 text-[#0284c7]" />
-                      <span>Touch &apos;n Go</span>
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">DuitNow</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Maybank MAE</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white border border-[#cde0d1]">Boost / GrabPay</span>
-                  </div>
-                </div>
-
-                <p className="text-[11.5px] text-[#4b6355] leading-snug max-w-[330px]">
+                <p className="text-[11.5px] text-[#4b6355] leading-snug max-w-[320px]">
                   {paymentNoticeText}
                 </p>
 
@@ -1140,7 +1205,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                     className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#b8dfc0] border-b-[3px] active:border-b active:translate-y-[1px] text-[#14532d] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isSavingSlip ? 'Saving Slip...' : 'Save QR Slip'}</span>
+                    <span>{isSavingSlip ? 'Saving...' : 'Save QR'}</span>
                   </button>
                   <button
                     type="button"
@@ -1160,88 +1225,19 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           </div>
         </div>
 
-        {/* Optional Receipt / Ref Attachment Drawer (for faster Admin Verification) */}
+        {/* Minimal Footer Actions (Noisy receipt drawer & telemetry hidden per user feedback) */}
         {!isExpired && (
-          <div className="bg-white border border-[#cde0d1] rounded-2xl overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowOptionalProof((prev) => !prev)}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-extrabold text-[#14532d] hover:bg-[#f4faf5] transition"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <FileImage className="w-3.5 h-3.5 text-[#16a34a]" />
-                <span>
-                  {receiptImage || referenceNote.trim()
-                    ? 'Payment Receipt / Reference Attached ✓'
-                    : 'Add Receipt or Reference ID (Optional)'}
-                </span>
-              </span>
-              {showOptionalProof ? (
-                <ChevronUp className="w-4 h-4 text-[#5c7264]" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[#5c7264]" />
-              )}
-            </button>
-
-            {showOptionalProof && (
-              <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-[#e4ece6] text-left">
-                <input
-                  type="text"
-                  value={referenceNote}
-                  onChange={(e) => setReferenceNote(e.target.value)}
-                  placeholder="Optional: TNG / DuitNow Reference ID"
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7faf7] text-xs font-mono font-bold text-[#132a1c] outline-none focus:border-[#16a34a]"
-                />
-                <input
-                  ref={receiptInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleReceiptFileSelect}
-                  className="hidden"
-                />
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={receiptUploading}
-                    onClick={() => receiptInputRef.current?.click()}
-                    className="min-h-[40px] px-3 py-2 rounded-xl bg-[#edf6ef] border border-[#b8dfc0] text-[11px] font-extrabold text-[#14532d] inline-flex items-center gap-1.5"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {receiptUploading
-                        ? 'Uploading...'
-                        : receiptImage
-                        ? 'Change Receipt Screenshot'
-                        : 'Upload Receipt Screenshot'}
-                    </span>
-                  </button>
-                  {receiptImage && (
-                    <img
-                      src={receiptImage}
-                      alt="Attached receipt preview"
-                      className="w-10 h-10 rounded-lg object-cover border border-[#86efac]"
-                    />
-                  )}
-                </div>
-              </div>
+          <div className="space-y-1.5 pt-0.5">
+            {!hasLiveHostedRedirect && (
+              <button
+                type="button"
+                disabled={isExpired || paymentPhase !== 'idle'}
+                onClick={() => void handleSubmitPaidProof()}
+                className="w-full min-h-[42px] rounded-xl bg-[#edf6ef] hover:bg-[#dcfce7] border border-[#b8dfc0] text-[#14532d] text-xs font-extrabold transition"
+              >
+                Already Paid? Notify Admin (RM {amount.toFixed(2)})
+              </button>
             )}
-          </div>
-        )}
-
-        {/* Primary Merchant Confirmation Action */}
-        {!isExpired && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={isExpired || paymentPhase !== 'idle'}
-              onClick={() => void handleSubmitPaidProof()}
-              className="relative overflow-hidden w-full min-h-[52px] font-extrabold text-[13.5px] py-3.5 px-4 rounded-2xl shadow-sm transition-all bg-[#16a34a] hover:bg-[#15803d] border-b-[4px] border-[#052e16] active:border-b active:translate-y-[2px] text-white flex items-center justify-center gap-2"
-            >
-              <CheckCircle2 className="w-5 h-5 text-[#fef08a] shrink-0" />
-              <span className="relative">
-                I Have Paid · Verify &amp; Track (RM {amount.toFixed(2)})
-              </span>
-            </button>
             <button
               type="button"
               onClick={() => void handleCancelOrder()}

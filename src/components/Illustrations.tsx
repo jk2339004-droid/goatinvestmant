@@ -322,7 +322,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'event':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBg2" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#fffbeb" />
@@ -347,7 +347,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'about':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBg3" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#fee2e2" />
@@ -368,7 +368,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'team':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBg4" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#ecfdf5" />
@@ -390,7 +390,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'download':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBg5" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#f0fdf4" />
@@ -409,7 +409,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'help':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBg6" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#ecfeff" />
@@ -429,7 +429,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'deposit':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBgDep" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#dcfce7" />
@@ -448,7 +448,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'withdraw':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBgWd" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#fef9c3" />
@@ -466,7 +466,7 @@ export const QuickActionIcon: React.FC<{
       );
     case 'profile':
       return (
-        <svg viewBox="0 0 56 56" className="w-14 h-14 drop-shadow-xs">
+        <svg viewBox="0 0 56 56" className="w-12 h-12 drop-shadow-sm">
           <defs>
             <linearGradient id="qiBgProf" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#f0fdf4" />
@@ -692,116 +692,73 @@ export const BottomNav2DIcon: React.FC<{
   tab: 'home' | 'income' | 'ranch' | 'my';
   active: boolean;
 }> = ({ tab, active }) => {
-  const stroke = active ? '#14532d' : '#5c7264';
   switch (tab) {
     case 'home':
       return (
-        <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
-          <rect
-            x="2"
-            y="2"
-            width="32"
-            height="32"
-            rx="10"
-            fill={active ? '#dcfce7' : '#f1f5f2'}
-            stroke={active ? '#16a34a' : '#d6e3da'}
-            strokeWidth="1.5"
-          />
-          <polygon
-            points="7,18 18,8 29,18"
-            fill={active ? '#f59e0b' : '#94a3b8'}
-            stroke={stroke}
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
-          <rect
-            x="10"
-            y="17"
-            width="16"
-            height="12"
-            rx="2"
-            fill={active ? '#ffffff' : '#e2e8f0'}
-            stroke={stroke}
-            strokeWidth="1.6"
-          />
-          <rect
-            x="15.5"
-            y="21"
-            width="5"
-            height="8"
-            rx="1"
-            fill={active ? '#16a34a' : '#94a3b8'}
-          />
+        <svg viewBox="0 0 36 36" className="w-6 h-6 shrink-0" aria-hidden="true">
+          <defs>
+            <linearGradient id="navHomeCap" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={active ? '#4ade80' : '#dcfce7'} />
+              <stop offset="100%" stopColor={active ? '#15803d' : '#86efac'} />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="3" width="32" height="31" rx="10" fill={active ? '#052e16' : '#15803d'} opacity={active ? '0.9' : '0.32'} />
+          <rect x="2" y="1.5" width="32" height="30" rx="10" fill="url(#navHomeCap)" stroke={active ? '#ffffff' : '#4ade80'} strokeWidth="1.2" />
+          <rect x="5" y="3" width="26" height="6" rx="3" fill="#ffffff" opacity="0.28" />
+          <polygon points="7.5,17.5 18,8.5 28.5,17.5" fill={active ? '#fde047' : '#f59e0b'} stroke={active ? '#064e3b' : '#14532d'} strokeWidth="1.5" strokeLinejoin="round" />
+          <rect x="10.5" y="16.5" width="15" height="10.5" rx="2" fill="#ffffff" stroke={active ? '#064e3b' : '#14532d'} strokeWidth="1.5" />
+          <rect x="15.5" y="20" width="5" height="7" rx="1" fill="#16a34a" />
         </svg>
       );
     case 'income':
       return (
-        <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
-          <rect
-            x="2"
-            y="2"
-            width="32"
-            height="32"
-            rx="10"
-            fill={active ? '#dcfce7' : '#f1f5f2'}
-            stroke={active ? '#16a34a' : '#d6e3da'}
-            strokeWidth="1.5"
-          />
-          <rect x="8" y="21" width="4.5" height="7" rx="1.2" fill={active ? '#4ade80' : '#cbd5e1'} stroke={stroke} strokeWidth="1.2" />
-          <rect x="15.5" y="16" width="4.5" height="12" rx="1.2" fill={active ? '#22c55e' : '#94a3b8'} stroke={stroke} strokeWidth="1.2" />
-          <rect x="23" y="11" width="4.5" height="17" rx="1.2" fill={active ? '#facc15' : '#94a3b8'} stroke={stroke} strokeWidth="1.2" />
-          <path
-            d="M8 15 L15 11 L21 13 L28 7"
-            fill="none"
-            stroke={active ? '#15803d' : '#64748b'}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+        <svg viewBox="0 0 36 36" className="w-6 h-6 shrink-0" aria-hidden="true">
+          <defs>
+            <linearGradient id="navIncomeCap" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={active ? '#38bdf8' : '#e0f2fe'} />
+              <stop offset="100%" stopColor={active ? '#0369a1' : '#7dd3fc'} />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="3" width="32" height="31" rx="10" fill={active ? '#082f49' : '#0284c7'} opacity={active ? '0.9' : '0.32'} />
+          <rect x="2" y="1.5" width="32" height="30" rx="10" fill="url(#navIncomeCap)" stroke={active ? '#ffffff' : '#38bdf8'} strokeWidth="1.2" />
+          <rect x="5" y="3" width="26" height="6" rx="3" fill="#ffffff" opacity="0.28" />
+          <rect x="8.5" y="19.5" width="4.5" height="7" rx="1.2" fill={active ? '#ffffff' : '#38bdf8'} stroke="#0c4a6e" strokeWidth="1.1" />
+          <rect x="15.5" y="15" width="4.5" height="11.5" rx="1.2" fill={active ? '#fde047' : '#0284c7'} stroke="#0c4a6e" strokeWidth="1.1" />
+          <rect x="22.5" y="10.5" width="4.5" height="16" rx="1.2" fill={active ? '#4ade80' : '#0369a1'} stroke="#0c4a6e" strokeWidth="1.1" />
+          <path d="M8.5 14.5 L15 10.5 L20.5 12.5 L27.5 6.8" fill="none" stroke={active ? '#fef08a' : '#0c4a6e'} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case 'ranch':
       return (
-        <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
-          <rect
-            x="2"
-            y="2"
-            width="32"
-            height="32"
-            rx="10"
-            fill={active ? '#fef9c3' : '#f1f5f2'}
-            stroke={active ? '#eab308' : '#d6e3da'}
-            strokeWidth="1.5"
-          />
-          <path d="M13 21 L11 30 L18 27 L25 30 L23 21" fill={active ? '#16a34a' : '#94a3b8'} stroke={stroke} strokeWidth="1.4" strokeLinejoin="round" />
-          <circle cx="18" cy="15" r="7.5" fill={active ? '#facc15' : '#cbd5e1'} stroke={stroke} strokeWidth="1.6" />
-          <polygon
-            points="18,10.5 19.4,13.4 22.5,13.8 20.2,16 20.8,19 18,17.5 15.2,19 15.8,16 13.5,13.8 16.6,13.4"
-            fill="#ffffff"
-          />
+        <svg viewBox="0 0 36 36" className="w-6 h-6 shrink-0" aria-hidden="true">
+          <defs>
+            <linearGradient id="navRanchCap" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={active ? '#fde047' : '#fef9c3'} />
+              <stop offset="100%" stopColor={active ? '#d97706' : '#fcd34d'} />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="3" width="32" height="31" rx="10" fill={active ? '#78350f' : '#d97706'} opacity={active ? '0.9' : '0.32'} />
+          <rect x="2" y="1.5" width="32" height="30" rx="10" fill="url(#navRanchCap)" stroke={active ? '#ffffff' : '#fbbf24'} strokeWidth="1.2" />
+          <rect x="5" y="3" width="26" height="6" rx="3" fill="#ffffff" opacity="0.35" />
+          <path d="M13 20 L11 28.5 L18 25.8 L25 28.5 L23 20" fill={active ? '#15803d' : '#16a34a'} stroke="#451a03" strokeWidth="1.3" strokeLinejoin="round" />
+          <circle cx="18" cy="14" r="7" fill="#fef08a" stroke="#78350f" strokeWidth="1.5" />
+          <polygon points="18,9.8 19.3,12.5 22.3,12.8 20,14.8 20.6,17.7 18,16.2 15.4,17.7 16,14.8 13.7,12.8 16.7,12.5" fill="#d97706" />
         </svg>
       );
     case 'my':
       return (
-        <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
-          <rect
-            x="2"
-            y="2"
-            width="32"
-            height="32"
-            rx="10"
-            fill={active ? '#dcfce7' : '#f1f5f2'}
-            stroke={active ? '#16a34a' : '#d6e3da'}
-            strokeWidth="1.5"
-          />
-          <circle cx="18" cy="13.5" r="5" fill={active ? '#fde68a' : '#cbd5e1'} stroke={stroke} strokeWidth="1.6" />
-          <path
-            d="M9.5 28.5 C9.5 22 26.5 22 26.5 28.5 Z"
-            fill={active ? '#16a34a' : '#94a3b8'}
-            stroke={stroke}
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
+        <svg viewBox="0 0 36 36" className="w-6 h-6 shrink-0" aria-hidden="true">
+          <defs>
+            <linearGradient id="navMyCap" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={active ? '#a78bfa' : '#ede9fe'} />
+              <stop offset="100%" stopColor={active ? '#6d28d9' : '#c4b5fd'} />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="3" width="32" height="31" rx="10" fill={active ? '#2e1065' : '#7c3aed'} opacity={active ? '0.9' : '0.32'} />
+          <rect x="2" y="1.5" width="32" height="30" rx="10" fill="url(#navMyCap)" stroke={active ? '#ffffff' : '#a78bfa'} strokeWidth="1.2" />
+          <rect x="5" y="3" width="26" height="6" rx="3" fill="#ffffff" opacity="0.28" />
+          <circle cx="18" cy="12.5" r="4.8" fill={active ? '#fef08a' : '#7c3aed'} stroke={active ? '#2e1065' : '#4c1d95'} strokeWidth="1.4" />
+          <path d="M9.5 26.8 C9.5 20.5 26.5 20.5 26.5 26.8 Z" fill={active ? '#ffffff' : '#5b21b6'} stroke={active ? '#2e1065' : '#4c1d95'} strokeWidth="1.4" strokeLinejoin="round" />
         </svg>
       );
   }

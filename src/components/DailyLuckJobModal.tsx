@@ -27,7 +27,8 @@ import {
   SiteConfig,
   UserProfile,
   WalletTransaction,
-  LOGOS
+  LOGOS,
+  RANK_ROLE_AVATARS
 } from '../types/rgf';
 import { PromotionProgressCard } from './PromotionProgressCard';
 import { ManagementRankInsignia, getRankTeamGoal } from './RankInsigniaBadge';
@@ -209,7 +210,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
         : 0
       : 0;
   const isSpinCoolingDown = spinMode === 'daily_vip' && remainingSpinMs > 0;
-  const noCreditsLeft = spinMode === 'per_plan' && spinCredits <= 0;
+  const effectiveSpinCredits = isVipMember ? spinCredits : 0;
+  const noCreditsLeft = spinMode === 'per_plan' && effectiveSpinCredits <= 0;
   const cooldownLabel = formatCooldownTimer(remainingSpinMs);
 
   // Tick every second while modal is open so the 24-hour cooldown countdown updates live
@@ -327,7 +329,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   // Dynamic level distribution across managedUsers + current user
   const levelBreakdown = useMemo(() => {
-    const keys = ['Intern', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6–R9'];
+    const keys = ['Intern', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6'];
     const counts: Record<string, number> = {
       Intern: 0,
       R1: 0,
@@ -335,7 +337,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       R3: 0,
       R4: 0,
       R5: 0,
-      'R6–R9': 0
+      R6: 0
     };
 
     const tierById = new Map(tiers.map((t) => [t.id, t]));
@@ -347,7 +349,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       } else if (code in counts) {
         counts[code] += 1;
       } else if (code.startsWith('R') || code.startsWith('G')) {
-        counts['R6–R9'] += 1;
+        counts.R6 += 1;
       } else {
         counts.Intern += 1;
       }
@@ -358,9 +360,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       count: counts[key] || 0,
       isCurrent:
         activePlan?.levelCode === key ||
-        (key === 'R6–R9' &&
+        (key === 'R6' &&
           Boolean(activePlan?.levelCode) &&
-          ['R6', 'R7', 'R8', 'R9', 'G1', 'G2', 'G3'].includes(activePlan!.levelCode!))
+          ['R6', 'G1', 'G2', 'G3'].includes(activePlan!.levelCode!))
     }));
   }, [managedUsers, tiers, activePlan]);
 
@@ -368,7 +370,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
   if (!isOpen) return null;
 
-  const canTryLuckNow = spinEnabled && (!vipOnly || isVipMember);
+  const canTryLuckNow = spinEnabled && isVipMember;
   const canSpinRightNow = canTryLuckNow && !isSpinCoolingDown && !noCreditsLeft && !isSpinning;
 
   const handleTryYourLuck = () => {
@@ -376,12 +378,12 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       onShowToast('VIP Bonus Spin is currently paused by Admin.');
       return;
     }
-    if (vipOnly && !isVipMember) {
-      onShowToast('Premium Users Only! Buy a paid plan (R1–R3) to unlock Bonus Spin.');
+    if (!isVipMember) {
+      onShowToast('Deposit & Paid Plan Required! Buy a paid plan (R1–R3) to unlock 1 Bonus Spin.');
       return;
     }
-    if (spinMode === 'per_plan' && spinCredits <= 0) {
-      onShowToast('No spin ticket left! Buy or upgrade a plan to earn another spin.');
+    if (spinMode === 'per_plan' && effectiveSpinCredits <= 0) {
+      onShowToast('No spin ticket left! Buy or upgrade a paid plan to earn another spin.');
       return;
     }
     if (isSpinning || isSpinCoolingDown) return;
@@ -440,21 +442,22 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="bg-white w-full sm:max-w-[460px] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] animate-pop-in">
-        {/* Top Modal Header */}
-        <div className="px-4 py-3.5 bg-gradient-to-r from-[#14532d] via-[#15803d] to-[#166534] text-white flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Top Modal Header (Bright Pastel Glossy 3D) */}
+        <div className="px-3.5 py-3 bg-gradient-to-r from-[#ecfdf5] via-white to-[#fefce8] border-b-2 border-[#86efac] text-[#064e3b] flex items-center justify-between gap-2 shrink-0 relative overflow-hidden">
+          <span className="rgf-sheen-fast" aria-hidden="true" />
+          <div className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1">
             <img
               src={LOGOS.darkGreenGold}
               alt="RGF Royal Goat Farm"
               referrerPolicy="no-referrer"
-              className="w-9 h-9 rounded-full object-cover border border-amber-300 shrink-0"
+              className="w-9 h-9 rounded-full object-cover border-2 border-[#fbbf24] shadow-xs shrink-0"
             />
-            <div className="min-w-0">
-              <h3 className="text-sm font-extrabold leading-tight truncate">
-                Daily Try Luck + Job
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[14px] font-black leading-tight truncate text-[#065f46]">
+                {siteConfig.jobBoardTitle || 'Daily Try Luck + Job'}
               </h3>
-              <p className="text-[11px] text-emerald-100/90 truncate">
-                My Position · Job &amp; Moderator Career · Story
+              <p className="text-[10.5px] text-[#15803d] font-semibold truncate">
+                {siteConfig.jobBoardSubtitle || 'My Position · Partner Career & Avatars · Story'}
               </p>
             </div>
           </div>
@@ -462,56 +465,56 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Daily Try Luck + Job modal"
-            className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-1.5 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0 transition"
+            className="relative z-10 w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-[#f0fdf4] hover:bg-[#dcfce7] border border-[#86efac] flex items-center justify-center text-[#065f46] shrink-0 transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 3 Option Tabs Switcher inside Box */}
-        <div className="px-3.5 pt-3 pb-2 bg-[#f7f9f5] border-b border-[#e4ece6] shrink-0">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-[#e5efe7] rounded-xl">
+        {/* 3 Option Tabs Switcher inside Box (Bright Pastel 3D tabs matching Home menu) */}
+        <div className="px-3 pt-2.5 pb-2 bg-gradient-to-r from-[#f0fdf4] via-white to-[#fefce8] border-b border-[#d4e6d9] shrink-0">
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-white border border-[#d6e5d9] rounded-2xl shadow-2xs">
             <button
               type="button"
               onClick={() => setActiveTab('position')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+              className={`min-w-0 min-h-[38px] px-1.5 py-1.5 rounded-xl text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-all border border-b-[3.5px] active:translate-y-[1px] ${
                 activeTab === 'position'
-                  ? 'bg-white text-[#14532d] shadow-xs'
-                  : 'text-[#4b6355] hover:text-[#132a1c]'
+                  ? 'bg-gradient-to-b from-white via-[#dcfce7] to-[#86efac] border-[#4ade80] border-b-[#16a34a] text-[#065f46] shadow-2xs'
+                  : 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569] hover:bg-[#f0fdf4]'
               }`}
             >
               <Award className="w-3.5 h-3.5 shrink-0" />
-              <span>1. My Position</span>
+              <span className="truncate">1. Position</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('jobs')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+              className={`min-w-0 min-h-[38px] px-1.5 py-1.5 rounded-xl text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-all border border-b-[3.5px] active:translate-y-[1px] ${
                 activeTab === 'jobs'
-                  ? 'bg-white text-[#14532d] shadow-xs'
-                  : 'text-[#4b6355] hover:text-[#132a1c]'
+                  ? 'bg-gradient-to-b from-white via-[#eff6ff] to-[#bfdbfe] border-[#60a5fa] border-b-[#2563eb] text-[#1e3a8a] shadow-2xs'
+                  : 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569] hover:bg-[#eff6ff]'
               }`}
             >
               <Briefcase className="w-3.5 h-3.5 shrink-0" />
-              <span>2. Job Position</span>
+              <span className="truncate">2. Job Ranks</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('story')}
-              className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition ${
+              className={`min-w-0 min-h-[38px] px-1.5 py-1.5 rounded-xl text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-all border border-b-[3.5px] active:translate-y-[1px] ${
                 activeTab === 'story'
-                  ? 'bg-white text-[#14532d] shadow-xs'
-                  : 'text-[#4b6355] hover:text-[#132a1c]'
+                  ? 'bg-gradient-to-b from-white via-[#fefce8] to-[#fde68a] border-[#fbbf24] border-b-[#d97706] text-[#78350f] shadow-2xs'
+                  : 'bg-[#f8fafc] border-[#e2e8f0] border-b-[#cbd5e1] text-[#475569] hover:bg-[#fefce8]'
               }`}
             >
               <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>3. Story &amp; Job</span>
+              <span className="truncate">3. Story</span>
             </button>
           </div>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#f7f9f5]">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gradient-to-b from-[#f4fbf6] via-[#f8fafc] to-[#f5f3ff]/40">
           {/* ==================== TAB 1: MY POSITION DETAILS + DAILY TRY LUCK ==================== */}
           {activeTab === 'position' && (
             <div className="space-y-3.5">
@@ -586,7 +589,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   }}
                 />
 
-                {/* All Career Levels Breakdown (Intern, R1..R5, R6-R9) */}
+                {/* All Career Levels Breakdown (Intern, R1..R6) */}
                 <div className="pt-2 border-t border-[#e4ece6]">
                   <div className="flex items-center justify-between text-[11px] mb-2">
                     <span className="font-bold text-[#3f5949]">Staff Levels Directory</span>
@@ -719,7 +722,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-white/15 text-[#fef08a] text-[9.5px] font-extrabold tabular-nums">
                         {spinMode === 'per_plan'
-                          ? `${spinCredits} Spin${spinCredits === 1 ? '' : 's'} Ready`
+                          ? `${effectiveSpinCredits} Spin${effectiveSpinCredits === 1 ? '' : 's'} Ready`
                           : `Every ${cooldownHours}h`}
                       </span>
                     </div>
@@ -727,7 +730,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       {!spinEnabled
                         ? 'Spin Temporarily Paused by Admin'
                         : !canTryLuckNow
-                        ? 'Buy a Paid Plan (R1–R9) to Unlock'
+                        ? 'Buy a Paid Plan (R1–R6) to Unlock'
                         : noCreditsLeft
                         ? `0 Spins Left · Buy Plan (+${spinsPerPlan} Spin)`
                         : isSpinCoolingDown
@@ -784,7 +787,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         fontWeight="900"
                         fill="#fef08a"
                       >
-                        {spinCredits > 0 ? `${spinCredits}×` : 'VIP'}
+                        {effectiveSpinCredits > 0 ? `${effectiveSpinCredits}×` : 'VIP'}
                       </text>
                     </svg>
                     <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[9px] border-t-[#facc15] absolute -top-1 left-1/2 -translate-x-1/2" />
@@ -824,7 +827,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       : isSpinCoolingDown
                       ? `Next Spin in ${cooldownLabel}`
                       : spinMode === 'per_plan'
-                      ? `Spin Now (${spinCredits} Ticket${spinCredits === 1 ? '' : 's'} Ready)`
+                      ? `Spin Now (${effectiveSpinCredits} Ticket${effectiveSpinCredits === 1 ? '' : 's'} Ready)`
                       : `Open VIP Bonus Spin`}
                   </span>
                 </button>
@@ -1329,34 +1332,77 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                               );
                         const formattedRankNum =
                           rank.rankNumber < 10 ? `0${rank.rankNumber}` : `${rank.rankNumber}`;
+                        const rankStyleByNum: Record<
+                          number,
+                          { ring: string; chipBg: string; roleTag: string; cardTint: string }
+                        > = {
+                          1: {
+                            ring: 'from-[#4ade80] via-[#16a34a] to-[#065f46]',
+                            chipBg: 'bg-[#dcfce7] text-[#14532d] border-[#86efac]',
+                            roleTag: 'Chat Moderator',
+                            cardTint: 'from-[#f0fdf4] to-white border-[#bbf7d0]',
+                          },
+                          2: {
+                            ring: 'from-[#2dd4bf] via-[#0d9488] to-[#0f766e]',
+                            chipBg: 'bg-[#ccfbf1] text-[#115e59] border-[#5eead4]',
+                            roleTag: 'Lead Moderator',
+                            cardTint: 'from-[#f0fdfa] to-white border-[#99f6e4]',
+                          },
+                          3: {
+                            ring: 'from-[#60a5fa] via-[#2563eb] to-[#0f766e]',
+                            chipBg: 'bg-[#dbeafe] text-[#1e40af] border-[#93c5fd]',
+                            roleTag: 'Team Manager',
+                            cardTint: 'from-[#eff6ff] to-white border-[#bfdbfe]',
+                          },
+                          4: {
+                            ring: 'from-[#fcd34d] via-[#d97706] to-[#14532d]',
+                            chipBg: 'bg-[#fef3c7] text-[#92400e] border-[#fcd34d]',
+                            roleTag: 'Senior Strategist',
+                            cardTint: 'from-[#fffbeb] to-white border-[#fde68a]',
+                          },
+                          5: {
+                            ring: 'from-[#a5b4fc] via-[#4f46e5] to-[#0c4a6e]',
+                            chipBg: 'bg-[#e0e7ff] text-[#3730a3] border-[#a5b4fc]',
+                            roleTag: 'Regional Director',
+                            cardTint: 'from-[#eef2ff] to-white border-[#c7d2fe]',
+                          },
+                          6: {
+                            ring: 'from-[#fde047] via-[#b45309] to-[#064e3b]',
+                            chipBg: 'bg-[#14532d] text-[#fde047] border-[#ca8a04]',
+                            roleTag: 'Founding Exec',
+                            cardTint: 'from-[#fefce8] via-[#f0fdf4] to-white border-[#eab308]',
+                          },
+                        };
+                        const rankStyle =
+                          rankStyleByNum[rank.rankNumber] || rankStyleByNum[1];
+                        const avatarSrc =
+                          rank.logoSrc || RANK_ROLE_AVATARS[rank.id] || '';
 
                         return (
                           <div
                             key={rank.id}
-                            className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                            className={`rounded-2xl border border-b-[3px] p-3.5 space-y-2.5 bg-gradient-to-br transition ${
                               rankUnlocked
-                                ? 'bg-[#f0fdf4] border-[#16a34a] shadow-xs'
-                                : 'bg-[#f7f9f5] border-[#dce6de]'
+                                ? 'from-[#dcfce7] via-[#f0fdf4] to-white border-[#16a34a] shadow-sm'
+                                : rankStyle.cardTint
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-start gap-3 min-w-0">
-                                <div className="relative shrink-0">
-                                  {rank.logoSrc ? (
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <div className="relative shrink-0 flex flex-col items-center gap-1">
+                                  {avatarSrc ? (
                                     <div
-                                      className={`relative w-14 h-14 rounded-2xl p-[2.5px] shadow-xs ${
+                                      className={`rgf-char-frame relative w-[64px] h-[64px] rounded-2xl p-[3px] bg-gradient-to-br ${
                                         rankUnlocked
-                                          ? 'bg-gradient-to-br from-[#fde047] via-[#16a34a] to-[#14532d]'
-                                          : 'bg-gradient-to-br from-[#94a3b8] via-[#4ade80]/70 to-[#14532d]/85'
+                                          ? 'from-[#fde047] via-[#16a34a] to-[#064e3b]'
+                                          : rankStyle.ring
                                       }`}
                                     >
                                       <img
-                                        src={rank.logoSrc}
+                                        src={avatarSrc}
                                         alt={rank.title}
                                         referrerPolicy="no-referrer"
-                                        className={`w-full h-full rounded-[13px] object-cover object-top bg-[#eef3ec] ${
-                                          rankUnlocked ? '' : 'opacity-95'
-                                        }`}
+                                        className="w-full h-full rounded-[13px] object-cover object-top bg-[#eef3ec]"
                                       />
                                       <div className="absolute -bottom-1.5 -right-1.5 scale-[0.58] origin-bottom-right">
                                         <ManagementRankInsignia
@@ -1373,18 +1419,23 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                                       size="md"
                                     />
                                   )}
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md border text-[8.5px] font-black tracking-tight whitespace-nowrap leading-none ${rankStyle.chipBg}`}
+                                  >
+                                    {rankStyle.roleTag}
+                                  </span>
                                 </div>
-                                <div className="min-w-0 space-y-0.5 text-[11px]">
-                                  <p className="text-xs font-extrabold text-[#132a1c] leading-snug">
+                                <div className="min-w-0 flex-1 space-y-0.5 text-[11px]">
+                                  <p className="text-[12.5px] font-extrabold rgf-dyn-heading leading-snug">
                                     {formattedRankNum}. {rank.title}
                                   </p>
-                                  <p className="text-[#4b6355]">
-                                    <strong>Team:</strong> {rank.teamSizeLabel}
+                                  <p className="rgf-dyn-muted">
+                                    <strong className="rgf-dyn-body">Team:</strong> {rank.teamSizeLabel}
                                   </p>
-                                  <p className="text-[#4b6355]">
-                                    <strong>Task:</strong> {rank.requirementLabel}
+                                  <p className="rgf-dyn-muted">
+                                    <strong className="rgf-dyn-body">Task:</strong> {rank.requirementLabel}
                                   </p>
-                                  <p className="text-[#14532d]">
+                                  <p className="rgf-dyn-accent font-semibold">
                                     <strong>Salary:</strong> {rank.rateLabel}
                                   </p>
                                   <p className="font-extrabold text-[#b45309]">
@@ -1561,118 +1612,182 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
 
           {/* ==================== TAB 3: RGF STORY & OFFICIAL JOB DESCRIPTION ==================== */}
           {activeTab === 'story' && (
-            <div className="space-y-3">
-              {/* Page 3 Visual Banner + RG Digital Farm Story Card (Text below Banner + 3 Farm Metrics) */}
-              <div className="bg-white border border-[#cde0d1] rounded-2xl overflow-hidden shadow-xs">
-                <div className="relative h-40 sm:h-44 w-full bg-[#e8f5e9]">
+            <div className="space-y-3.5">
+              {/* Page 3 Hero Visual Banner — Bright & Crystal Clear */}
+              <div className="bg-white border border-[#4ade80] border-b-[4px] border-b-[#16a34a] rounded-3xl overflow-hidden shadow-sm">
+                <div className="relative h-48 sm:h-52 w-full bg-[#e8f5e9]">
                   <img
                     src={LOGOS.digitalFarmPanorama}
                     alt="RG Digital Farm Panorama — Automated Dairy & Solar Barn"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#052e16]/85 via-transparent to-transparent" />
-                  <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <img
-                        src={LOGOS.darkGreenGold}
-                        alt="RGF Crest"
-                        referrerPolicy="no-referrer"
-                        className="w-9 h-9 rounded-full object-cover border-2 border-[#facc15] shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <h4 className="text-sm font-extrabold leading-tight truncate">
-                          RGF Royal Digital Farm Story
-                        </h4>
-                        <p className="text-[10.5px] text-emerald-100/95 truncate">
-                          Sustainable Boer &amp; Saanen Dairy Operations across Malaysia
-                        </p>
-                      </div>
+                  <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-gradient-to-b from-[#fef9c3] to-[#fde047] border border-[#f59e0b] text-[#78350f] text-[9.5px] font-black shadow-sm tracking-wide">
+                    ★ STORY &amp; JOB
+                  </span>
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 rounded-2xl bg-white/92 backdrop-blur-xs border border-[#86efac] px-3 py-2 flex items-center gap-2.5 shadow-sm">
+                    <img
+                      src={LOGOS.darkGreenGold}
+                      alt="RGF Crest"
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-full object-cover border-2 border-[#fbbf24] shadow-xs shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-[13.5px] font-black leading-snug text-[#065f46]">
+                        RGF Royal Digital Farm Story
+                      </h4>
+                      <p className="text-[10px] text-[#3f5949] font-semibold leading-snug">
+                        Sustainable Boer &amp; Saanen Dairy Operations across Malaysia
+                      </p>
                     </div>
-                    <span className="px-2 py-0.5 rounded-md bg-[#facc15] text-[#451a03] text-[10px] font-black whitespace-nowrap shrink-0">
-                      STORY &amp; JOB
-                    </span>
                   </div>
                 </div>
 
-                <div className="p-4 space-y-3">
-                  <p className="text-[11.5px] text-[#3f5949] leading-relaxed">
-                    Royal Goat Farm (RGF) connects modern agricultural partners with licensed commercial dairy and Boer breeding operations. From sustainable dairy management to automated milking systems, every staff level from <strong>Intern</strong> up to <strong>R9 Supreme Dominion</strong> oversees dedicated goat units, verifies daily milk quality, and shares predictable daily farm profits settled directly to their RM Wallet.
-                  </p>
+                <div className="p-4 space-y-3 bg-gradient-to-b from-white to-[#f0fdf4]">
+                  <div className="space-y-2 text-[11.5px] text-[#1d3b29] leading-relaxed">
+                    <p>
+                      <strong className="rgf-magic-emerald font-black">Royal Goat Farm (RGF)</strong> is Malaysia&apos;s next-generation digital livestock ecosystem built to connect everyday agricultural partners directly with licensed, commercial-scale Boer breeding and Saanen dairy ranches.
+                    </p>
+                    <p>
+                      Powered by solar-roofed climate barns, automated hygienic milking bays, chilled stainless collection silos, and a dedicated cold-chain delivery fleet, our operations turn traditional goat farming into a transparent, trackable daily income partnership. Every registered member — from <strong>Intern</strong> starter partners all the way to <strong>R6 Imperial Dairy</strong> directors — oversees assigned goat units, confirms daily Suapan feeding and barn sanitation logs, and receives predictable rewards settled straight to their RM Wallet.
+                    </p>
+                    <p>
+                      Beyond personal farm returns, RGF builds long-term community leadership through a 6-tier Moderator &amp; Partner career ladder. Active team leaders earn monthly management salaries evaluated on the 1st and disbursed on the 15th, backed by official farm licensing (<strong>RGF-2030-001</strong>) and published staff withdrawal schedules (<strong>RGF-FN-2027-001</strong>).
+                    </p>
+                  </div>
 
-                  {/* 3 Clean Farm Operational Metric Tiles (from RG Digital Farm reference) */}
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
-                      <strong className="text-xs font-extrabold text-[#14532d] block tabular-nums">
-                        1000+
+                  {/* 3 Colorful Operational Metric Tiles */}
+                  <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                    <div className="rounded-xl bg-gradient-to-b from-[#dcfce7] to-[#f0fdf4] border border-[#86efac] border-b-[3px] py-2 px-1.5">
+                      <strong className="text-[13px] font-black text-[#14532d] block tabular-nums">
+                        24,500+
                       </strong>
-                      <span className="text-[10px] font-semibold text-[#4b6355]">Dairy Goats</span>
+                      <span className="text-[9.5px] font-bold text-[#166534]">Active Goats</span>
                     </div>
-                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
-                      <strong className="text-xs font-extrabold text-[#14532d] block">
-                        Automated
+                    <div className="rounded-xl bg-gradient-to-b from-[#e0f2fe] to-[#f0f9ff] border border-[#7dd3fc] border-b-[3px] py-2 px-1.5">
+                      <strong className="text-[12.5px] font-black text-[#0c4a6e] block">
+                        Solar Auto
                       </strong>
-                      <span className="text-[10px] font-semibold text-[#4b6355]">Milking</span>
+                      <span className="text-[9.5px] font-bold text-[#0369a1]">Milking Hub</span>
                     </div>
-                    <div className="rounded-xl bg-[#f0fdf4] border border-[#cde0d1] py-2 px-1.5">
-                      <strong className="text-xs font-extrabold text-[#14532d] block tabular-nums">
-                        10+
+                    <div className="rounded-xl bg-gradient-to-b from-[#fef3c7] to-[#fffbeb] border border-[#fcd34d] border-b-[3px] py-2 px-1.5">
+                      <strong className="text-[13px] font-black text-[#78350f] block tabular-nums">
+                        10+ Vans
                       </strong>
-                      <span className="text-[10px] font-semibold text-[#4b6355]">Delivery Vans</span>
+                      <span className="text-[9.5px] font-bold text-[#b45309]">Cold Delivery</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Official Daily Job Duties */}
-              <div className="bg-white border border-[#cde0d1] rounded-2xl p-4 space-y-2.5">
-                <h4 className="text-xs font-extrabold text-[#132a1c] border-b border-[#e4ece6] pb-2">
+              {/* Extra Bright Pastel Banner 2: Farm Quality & Breeding Excellence */}
+              <div className="relative rounded-2xl overflow-hidden bg-gradient-to-b from-white via-[#eef2ff] to-[#bfdbfe] border border-[#60a5fa] border-b-[4px] border-b-[#2563eb] p-3.5 text-[#1e3a8a] shadow-2xs">
+                <span className="rgf-sheen-fast" aria-hidden="true" />
+                <div className="relative z-10 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-[#dbeafe] border border-[#60a5fa] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-5 h-5 text-[#1d4ed8]" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[9px] font-black uppercase tracking-wider text-[#2563eb]">
+                      Sustainable Breeding Standard
+                    </span>
+                    <h5 className="text-[12.5px] font-black leading-tight text-[#1e3a8a]">
+                      Pedigree Boer &amp; Saanen Certified Herds
+                    </h5>
+                    <p className="text-[10.5px] text-[#334155] font-semibold leading-snug mt-0.5">
+                      Daily herbal silage nutrition, veterinary health logs &amp; fresh Grade-A milk testing.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Extra Bright Pastel Banner 3: Transparent Member Protection & Payouts */}
+              <div className="relative rounded-2xl overflow-hidden bg-gradient-to-b from-white via-[#fefce8] to-[#fde68a] border border-[#fbbf24] border-b-[4px] border-b-[#d97706] p-3.5 text-[#78350f] shadow-2xs">
+                <span className="rgf-sheen-fast" aria-hidden="true" />
+                <div className="relative z-10 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-[#fef9c3] border border-[#fbbf24] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-[#b45309]" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[9px] font-black uppercase tracking-wider text-[#b45309]">
+                      Member Trust &amp; Security
+                    </span>
+                    <h5 className="text-[12.5px] font-black leading-tight text-[#78350f]">
+                      Verified Malaysian Banking &amp; DuitNow QR
+                    </h5>
+                    <p className="text-[10.5px] text-[#451a03]/85 font-semibold leading-snug mt-0.5">
+                      Fund-PIN protected withdrawals, locked bank binding &amp; 24/7 live support assistance.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Official Daily Job Duties (Colorful Cards) */}
+              <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-4 space-y-2.5 shadow-2xs">
+                <h4 className="text-[12.5px] font-black rgf-magic-emerald border-b border-[#e4ece6] pb-2">
                   Daily Staff Job Description &amp; Ranch Tasks
                 </h4>
                 <div className="space-y-2 text-[11.5px]">
                   {[
                     {
-                      num: '01.',
+                      num: '01',
                       title: 'Morning Goat Feeding Verification',
-                      desc: 'Check Boer & Saanen paddock feed distribution and submit daily feeding confirmation rounds in Daily Task or Working Hall.'
+                      desc: 'Check Boer & Saanen paddock feed distribution and submit daily feeding confirmation rounds in Daily Task or Working Hall.',
+                      bg: 'bg-gradient-to-r from-[#f0fdf4] to-white border-[#86efac]',
+                      badge: 'bg-[#16a34a] text-white',
+                      heading: 'text-[#14532d]'
                     },
                     {
-                      num: '02.',
+                      num: '02',
                       title: 'Milking Barn Hygiene Audit',
-                      desc: 'Confirm dairy sanitation checks for active goat stalls so fresh milk collection meets quality grade.'
+                      desc: 'Confirm dairy sanitation checks for active goat stalls so fresh milk collection meets quality grade.',
+                      bg: 'bg-gradient-to-r from-[#eff6ff] to-white border-[#93c5fd]',
+                      badge: 'bg-[#2563eb] text-white',
+                      heading: 'text-[#1e3a8a]'
                     },
                     {
-                      num: '03.',
+                      num: '03',
                       title: 'Fresh Milk Yield Settlement',
-                      desc: 'Collect daily yield output based strictly on your active staff level (Intern RM 5/day up to R9 RM 10,800/day).'
+                      desc: 'Collect daily yield output based strictly on your active staff level (Intern RM 5/day up to R6 RM 1,200/day).',
+                      bg: 'bg-gradient-to-r from-[#fffbeb] to-white border-[#fcd34d]',
+                      badge: 'bg-[#d97706] text-white',
+                      heading: 'text-[#78350f]'
                     },
                     {
-                      num: '04.',
+                      num: '04',
                       title: 'Evening Silage & Health Log',
-                      desc: 'Complete final herbal fodder inspection to ensure your full daily salary cap is unlocked and withdrawable.'
+                      desc: 'Complete final herbal fodder inspection to ensure your full daily salary cap is unlocked and withdrawable.',
+                      bg: 'bg-gradient-to-r from-[#f5f3ff] to-white border-[#c4b5fd]',
+                      badge: 'bg-[#7c3aed] text-white',
+                      heading: 'text-[#4c1d95]'
                     }
                   ].map((duty) => (
                     <div
                       key={duty.num}
-                      className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-2.5"
+                      className={`border border-b-[2.5px] rounded-xl p-2.5 flex items-start gap-2.5 ${duty.bg}`}
                     >
-                      <p className="font-extrabold text-[#14532d]">
-                        {duty.num} {duty.title}
-                      </p>
-                      <p className="text-[11px] text-[#4b6355] mt-0.5 leading-snug">{duty.desc}</p>
+                      <span
+                        className={`w-7 h-7 rounded-lg text-[10.5px] font-black flex items-center justify-center shrink-0 shadow-2xs ${duty.badge}`}
+                      >
+                        {duty.num}
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`font-extrabold ${duty.heading}`}>{duty.title}</p>
+                        <p className="text-[10.5px] text-[#3f5949] mt-0.5 leading-snug">{duty.desc}</p>
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
 
               {/* Schedule, Salary Cap & Withdrawal Policy */}
-              <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-2xl p-4 space-y-2 text-[11px] text-[#14532d]">
+              <div className="bg-gradient-to-r from-[#ecfdf5] via-[#f0f9ff] to-[#fefce8] border border-[#86efac] border-b-[3px] rounded-2xl p-4 space-y-2 text-[11px] text-[#14532d]">
                 <div className="flex items-center gap-1.5 font-extrabold">
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Working Hours &amp; Withdrawal Schedule</span>
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-[#0284c7]" />
+                  <span className="rgf-magic-emerald">Working Hours &amp; Withdrawal Schedule</span>
                 </div>
-                <p className="text-[#3f5949] leading-relaxed">
-                  <strong>Work Days:</strong> Interns (Monday – Sunday) · R1–R9 Staff (Monday – Friday)
+                <p className="text-[#1f3d2b] leading-relaxed">
+                  <strong>Work Days:</strong> Interns (Monday – Sunday) · R1–R6 Staff (Monday – Friday)
                   <br />
                   <strong>Withdrawal Window:</strong> 10:00 AM to 5:00 PM · Minimum RM{' '}
                   {siteConfig.minWithdraw.toFixed(0)} MYR · 1 withdrawal per day.
@@ -1711,7 +1826,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     )}
                     <span className="px-1.5 py-0.5 rounded bg-[#16a34a] text-[#dcfce7] text-[9.5px] font-black uppercase tabular-nums">
                       {spinMode === 'per_plan'
-                        ? `${spinCredits} SPIN${spinCredits === 1 ? '' : 'S'} LEFT`
+                        ? `${effectiveSpinCredits} SPIN${effectiveSpinCredits === 1 ? '' : 'S'} LEFT`
                         : `EVERY ${cooldownHours}H`}
                     </span>
                   </div>
@@ -1740,7 +1855,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   </span>
                   <strong className="text-base font-black text-[#fef08a]">
                     {spinMode === 'per_plan'
-                      ? `${spinCredits} Available`
+                      ? `${effectiveSpinCredits} Available`
                       : isSpinCoolingDown
                       ? 'Cooling Down'
                       : '1 Ready'}
@@ -1894,7 +2009,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       {isSpinning ? '···' : canSpinRightNow ? 'SPIN' : 'VIP'}
                     </span>
                     <span className="text-[7.5px] font-extrabold text-[#bbf7d0] leading-none mt-1">
-                      {spinMode === 'per_plan' ? `${spinCredits} LEFT` : 'DAILY'}
+                      {spinMode === 'per_plan' ? `${effectiveSpinCredits} LEFT` : 'DAILY'}
                     </span>
                   </button>
                 </div>
@@ -1910,8 +2025,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     </p>
                     <p className="text-[10.5px] font-semibold text-emerald-100 mt-0.5">
                       {spinMode === 'per_plan'
-                        ? spinCredits > 0
-                          ? `${spinCredits} spin ticket(s) remaining.`
+                        ? effectiveSpinCredits > 0
+                          ? `${effectiveSpinCredits} spin ticket(s) remaining.`
                           : `Used your plan spin! Buy another plan to unlock +${spinsPerPlan} spin.`
                         : `Next spin unlocks in ${cooldownLabel}`}
                     </p>
@@ -2011,7 +2126,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         : isSpinning
                         ? 'Spinning Wheel...'
                         : spinMode === 'per_plan'
-                        ? `SPIN NOW (${spinCredits} Ticket${spinCredits === 1 ? '' : 's'} Left)`
+                        ? `SPIN NOW (${effectiveSpinCredits} Ticket${effectiveSpinCredits === 1 ? '' : 's'} Left)`
                         : 'SPIN VIP BONUS NOW'}
                     </span>
                   </button>

@@ -15,30 +15,6 @@ interface TickerEntry {
 
 const BIG_TASK_FEED: TickerEntry[] = [
   {
-    id: 'big-r9',
-    title: 'Member ****5173 completed R9 Daily Tasks',
-    subtitle: '600 Orders • Supreme Crown Dominion',
-    amountLabel: '+RM 10,800.00',
-    tierLabel: 'R9',
-    timeLabel: 'Just now'
-  },
-  {
-    id: 'big-r8',
-    title: 'Member ****9182 completed R8 Grand Ranch',
-    subtitle: '400 Orders • National Supply Flock',
-    amountLabel: '+RM 5,200.00',
-    tierLabel: 'R8',
-    timeLabel: '1m ago'
-  },
-  {
-    id: 'big-r7',
-    title: 'Member ****3914 completed R7 Pavilion Tasks',
-    subtitle: '250 Orders • Sultanate Pedigree Herd',
-    amountLabel: '+RM 2,500.00',
-    tierLabel: 'R7',
-    timeLabel: '2m ago'
-  },
-  {
     id: 'big-r6',
     title: 'Member ****6029 completed R6 Imperial Dairy',
     subtitle: '150 Orders • Imperial Dairy Sanctuary',
@@ -147,33 +123,18 @@ export const LiveTaskTicker: React.FC<LiveTaskTickerProps> = ({
       <button
         type="button"
         onClick={() => setShowAllModal(true)}
-        className="rgf-ticker mx-3.5 w-[calc(100%-1.75rem)] border rounded-2xl px-3 py-2.5 flex items-center gap-2.5 text-left transition hover:opacity-95 active:scale-[0.99] shadow-2xs"
+        className="rgf-ticker mx-3.5 w-[calc(100%-1.75rem)] border border-b-[2.5px] rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-left transition hover:opacity-95 active:translate-y-[1px] shadow-2xs"
       >
-        <div className="relative shrink-0 mt-0.5 self-start pt-0.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-red-500 block" />
-          <span className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-red-500 animate-ping opacity-60" />
+        <div className="relative shrink-0">
+          <span className="w-2 h-2 rounded-full bg-red-500 block" />
+          <span className="absolute inset-0 w-2 h-2 rounded-full bg-red-500 animate-ping opacity-65" />
         </div>
 
         <div key={current.id} className="min-w-0 flex-1 animate-pop-in">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-extrabold text-[#132a1c] leading-tight truncate">
-              {siteConfig.tickerTitle}
-            </p>
-            <span
-              className={`shrink-0 px-1.5 py-0.5 rounded-md text-[10px] font-black tabular-nums leading-none ${
-                isDarkTheme
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-[#dcfce7] text-[#15803d]'
-              }`}
-            >
-              {current.amountLabel}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 mt-1">
-            <p className="text-[10.5px] font-semibold text-[#3f5949] truncate">
+            <p className="text-[10.5px] font-extrabold rgf-dyn-heading leading-tight truncate">
               <span
-                className={`inline-block mr-1.5 px-1 py-[1px] rounded text-[9px] font-black align-middle ${
+                className={`inline-block mr-1.5 px-1 py-[0.5px] rounded text-[8.5px] font-black align-middle ${
                   current.isReal
                     ? 'bg-amber-400 text-[#1c1917]'
                     : isDarkTheme
@@ -185,12 +146,23 @@ export const LiveTaskTicker: React.FC<LiveTaskTickerProps> = ({
               </span>
               {current.title}
             </p>
-            <ChevronRight className="w-3.5 h-3.5 text-[#4b6355] shrink-0" />
+            <span
+              className={`shrink-0 px-1.5 py-0.5 rounded-md text-[9.5px] font-black tabular-nums leading-none ${
+                isDarkTheme
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-[#dcfce7] text-[#15803d]'
+              }`}
+            >
+              {current.amountLabel}
+            </span>
           </div>
 
-          <p className="text-[9.5px] text-[#4b6355] truncate mt-0.5">
-            {current.subtitle} · {current.timeLabel}
-          </p>
+          <div className="flex items-center justify-between gap-2 mt-0.5">
+            <p className="text-[9.5px] rgf-dyn-muted truncate">
+              {current.subtitle} · {current.timeLabel}
+            </p>
+            <ChevronRight className="w-3 h-3 rgf-dyn-muted shrink-0" />
+          </div>
         </div>
       </button>
 

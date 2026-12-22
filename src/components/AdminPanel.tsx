@@ -34,12 +34,18 @@ import {
   Sparkles,
   Ticket,
   BarChart3,
-  LogIn
+  LogIn,
+  Palette
 } from 'lucide-react';
 import { MerchantServerCard } from './MerchantServerCard';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import { AdminUserEditModal, AdminUserFullPatch } from './AdminUserEditModal';
-import { TopCommunityNotifBar, sanitizeHttpUrl } from './ThemeAndCommunityBars';
+import {
+  TopCommunityNotifBar,
+  DynamicAdminTextBar,
+  DYNAMIC_BANNER_STYLE_OPTIONS,
+  sanitizeHttpUrl
+} from './ThemeAndCommunityBars';
 import { ServerMerchantOrder } from '../utils/merchantApi';
 import {
   SiteConfig,
@@ -4367,6 +4373,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   ['heroButtonText', 'Hero CTA Button Text'],
                   ['heroStatusText', 'Hero Funded Status Text'],
                   ['projectedYieldLabel', 'Ranch Projected APR Label'],
+                  ['dailyTaskTitle', 'Daily Task Page Title'],
+                  ['dailyTaskSubtitle', 'Daily Task Page Subtitle'],
+                  ['jobBoardTitle', 'Luck + Job Modal Title'],
+                  ['jobBoardSubtitle', 'Luck + Job Modal Subtitle'],
                   ['noticeTitle1', 'Notice Page 1 Title'],
                   ['noticeTitle2', 'Notice Page 2 Title'],
                   ['supportHotline', 'Help Center Hotline'],
@@ -4378,12 +4388,249 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <label className="font-bold text-[#3f5949] block mb-1">{label}</label>
                   <input
                     type="text"
-                    value={siteConfig[field]}
+                    value={siteConfig[field] ?? ''}
                     onChange={(e) => updateConfig(field, e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5]"
                   />
                 </div>
               ))}
+            </div>
+
+            {/* Dynamic Live Announcement Text Banner (Any Text Admin Enters Appears Live!) */}
+            <div className="pt-4 border-t border-[#e4ece6] space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#132a1c] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#b45309]" />
+                    Dynamic Live Text Banner (Scrolling Ticker)
+                  </h3>
+                  <p className="text-[11px] text-[#4b6355] mt-0.5">
+                    Type any announcement here — it updates live across Home &amp; Daily Tasks with animated shimmer and auto-scroll.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateConfig(
+                      'dynamicBannerEnabled',
+                      !(siteConfig.dynamicBannerEnabled ?? true)
+                    )
+                  }
+                  className={`px-3.5 py-1.5 rounded-xl font-extrabold text-[11px] border transition ${
+                    (siteConfig.dynamicBannerEnabled ?? true)
+                      ? 'bg-[#15803d] text-white border-[#15803d]'
+                      : 'bg-[#f1f5f0] text-[#4b6355] border-[#cde0d1]'
+                  }`}
+                >
+                  {(siteConfig.dynamicBannerEnabled ?? true) ? 'Live Text: ON' : 'Live Text: OFF'}
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1">
+                    Custom Dynamic Text (Shown Live on Site)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={siteConfig.dynamicBannerText ?? ''}
+                    onChange={(e) => updateConfig('dynamicBannerText', e.target.value)}
+                    placeholder="Type any promo, notice, event, or welcome text here..."
+                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] leading-relaxed"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-[#3f5949] block mb-1.5">
+                    Banner Color Style
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {DYNAMIC_BANNER_STYLE_OPTIONS.map((opt) => {
+                      const active = (siteConfig.dynamicBannerStyle || 'emerald') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateConfig('dynamicBannerStyle', opt.id)}
+                          className={`px-3 py-1.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition ${
+                            active
+                              ? 'border-[#14532d] bg-[#eefbf2] text-[#14532d] shadow-xs'
+                              : 'border-[#cde0d1] bg-white text-[#4b6355] hover:bg-[#f7f9f5]'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-white shadow-xs"
+                            style={{ backgroundColor: opt.swatch }}
+                          />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-dashed border-[#b7d3be] bg-[#f7f9f5] p-2.5 space-y-1.5">
+                  <p className="text-[10px] font-extrabold text-[#3f5949] uppercase tracking-wider">
+                    Live Banner Preview
+                  </p>
+                  <DynamicAdminTextBar siteConfig={siteConfig} isPreview />
+                </div>
+              </div>
+            </div>
+
+            {/* Site Text Color Studio */}
+            <div className="pt-4 border-t border-[#e4ece6] space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#132a1c] flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-[#0369a1]" />
+                    Site Dynamic Text Color Studio
+                  </h3>
+                  <p className="text-[11px] text-[#4b6355] mt-0.5">
+                    Pick a preset or custom hex color — headings, accents, body, and subtitles update immediately across the site.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSiteConfig((prev) => ({
+                      ...prev,
+                      siteHeadingColor: '',
+                      siteAccentColor: '',
+                      siteBodyTextColor: '',
+                      siteMutedTextColor: ''
+                    }));
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#f1f5f0] hover:bg-[#e4ece6] border border-[#cde0d1] text-[11px] font-extrabold text-[#14532d]"
+                >
+                  Reset Theme Defaults
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {[
+                  {
+                    label: 'Royal Emerald',
+                    heading: '#064e3b',
+                    accent: '#059669',
+                    body: '#0f2e1d',
+                    muted: '#3f6350'
+                  },
+                  {
+                    label: 'Golden Crown',
+                    heading: '#78350f',
+                    accent: '#b45309',
+                    body: '#2a1e0b',
+                    muted: '#6b532e'
+                  },
+                  {
+                    label: 'Sapphire Sky',
+                    heading: '#0c4a6e',
+                    accent: '#0284c7',
+                    body: '#0b2438',
+                    muted: '#3a5d7a'
+                  },
+                  {
+                    label: 'Ruby Luxe',
+                    heading: '#881337',
+                    accent: '#be123c',
+                    body: '#2e1520',
+                    muted: '#6d4154'
+                  },
+                  {
+                    label: 'Royal Violet',
+                    heading: '#312e81',
+                    accent: '#6d28d9',
+                    body: '#1e1b4b',
+                    muted: '#524b7c'
+                  }
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      setSiteConfig((prev) => ({
+                        ...prev,
+                        siteHeadingColor: preset.heading,
+                        siteAccentColor: preset.accent,
+                        siteBodyTextColor: preset.body,
+                        siteMutedTextColor: preset.muted
+                      }))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl border border-[#cde0d1] bg-white hover:bg-[#f7f9f5] text-[11px] font-extrabold text-[#132a1c] inline-flex items-center gap-1.5 transition"
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full"
+                      style={{
+                        background: `linear-gradient(135deg, ${preset.heading}, ${preset.accent})`
+                      }}
+                    />
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {(
+                  [
+                    ['siteHeadingColor', 'Heading Color', '#0f2e1d'],
+                    ['siteAccentColor', 'Accent Color', '#147a38'],
+                    ['siteBodyTextColor', 'Body Text', '#0f2e1d'],
+                    ['siteMutedTextColor', 'Subtitle / Muted', '#466353']
+                  ] as const
+                ).map(([field, label, fallback]) => (
+                  <div
+                    key={field}
+                    className="rounded-xl border border-[#cde0d1] bg-[#f7f9f5] p-2 space-y-1"
+                  >
+                    <label className="text-[10.5px] font-extrabold text-[#3f5949] block">
+                      {label}
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={/^#[0-9a-fA-F]{6}$/.test(siteConfig[field] || '') ? siteConfig[field]! : fallback}
+                        onChange={(e) => updateConfig(field, e.target.value)}
+                        className="w-7 h-7 rounded-lg border border-[#cde0d1] cursor-pointer bg-white shrink-0"
+                      />
+                      <input
+                        type="text"
+                        value={siteConfig[field] ?? ''}
+                        onChange={(e) => updateConfig(field, e.target.value)}
+                        placeholder={fallback}
+                        className="w-full min-w-0 px-2 py-1 rounded-lg border border-[#cde0d1] bg-white text-[10.5px] font-mono"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-2xl border border-[#cde0d1] bg-white p-3 space-y-1">
+                <p
+                  className="text-sm font-extrabold"
+                  style={{ color: siteConfig.siteHeadingColor || '#0f2e1d' }}
+                >
+                  {siteConfig.brandName} — Live Text Preview
+                </p>
+                <p
+                  className="text-[11.5px] font-bold"
+                  style={{ color: siteConfig.siteAccentColor || '#147a38' }}
+                >
+                  Dynamic Accent: Daily Task Reward +RM 25.00
+                </p>
+                <p
+                  className="text-[11px]"
+                  style={{ color: siteConfig.siteBodyTextColor || '#0f2e1d' }}
+                >
+                  Body Text: Every heading, accent, and caption updates cleanly across the site.
+                </p>
+                <p
+                  className="text-[10.5px]"
+                  style={{ color: siteConfig.siteMutedTextColor || '#466353' }}
+                >
+                  Muted Text: {siteConfig.tagline}
+                </p>
+              </div>
             </div>
 
             <div className="pt-2 border-t border-[#e4ece6] text-xs">

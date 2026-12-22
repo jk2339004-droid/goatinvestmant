@@ -204,7 +204,40 @@ function isValidReceiptImage(value: unknown): value is string {
   return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(value);
 }
 
+function buildSafeHostedCheckoutUrl(order: MerchantOrder): {
+  hostedGatewayConfigured: boolean;
+  checkoutUrl?: string;
+} {
+  const baseRaw = (process.env.HOSTED_CHECKOUT_URL || '').trim();
+  if (!baseRaw) return { hostedGatewayConfigured: false };
+
+  try {
+    const parsed = new URL(baseRaw);
+    if (parsed.protocol !== 'https:') {
+      return { hostedGatewayConfigured: false };
+    }
+    const appUrlRaw = (process.env.APP_URL || '').trim();
+    const returnUrl = appUrlRaw && /^https?:\/\//i.test(appUrlRaw)
+      ? `${appUrlRaw.replace(/\/+$/, '')}/api/payments/return?orderId=${encodeURIComponent(order.orderId)}`
+      : '';
+    parsed.searchParams.set('orderId', order.orderId);
+    parsed.searchParams.set('amount', order.amount.toFixed(2));
+    parsed.searchParams.set('currency', 'MYR');
+    parsed.searchParams.set('method', order.provider);
+    if (returnUrl) {
+      parsed.searchParams.set('returnUrl', returnUrl);
+    }
+    return {
+      hostedGatewayConfigured: true,
+      checkoutUrl: parsed.toString(),
+    };
+  } catch {
+    return { hostedGatewayConfigured: false };
+  }
+}
+
 function publicOrder(order: MerchantOrder, includeReceipt = false) {
+  const hosted = buildSafeHostedCheckoutUrl(order);
   return {
     orderId: order.orderId,
     requestId: order.requestId,
@@ -231,6 +264,8 @@ function publicOrder(order: MerchantOrder, includeReceipt = false) {
       order.status === 'created'
         ? Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000))
         : 0,
+    hostedGatewayConfigured: hosted.hostedGatewayConfigured,
+    ...(hosted.checkoutUrl ? { checkoutUrl: hosted.checkoutUrl } : {}),
   };
 }
 
@@ -311,14 +346,35 @@ async function startServer(): Promise<void> {
 
   // ---------------- Health Check ----------------
   app.get('/api/payments/health', (_req, res) => {
+    let hostedGatewayConfigured = false;
+    try {
+      const raw = (process.env.HOSTED_CHECKOUT_URL || '').trim();
+      if (raw) {
+        hostedGatewayConfigured = new URL(raw).protocol === 'https:';
+      }
+    } catch {
+      hostedGatewayConfigured = false;
+    }
     res.json({
       ok: true,
       mode: 'merchant-backend',
       provider: process.env.MERCHANT_PROVIDER || 'duitnow-merchant',
       webhookConfigured: Boolean((process.env.MERCHANT_WEBHOOK_SECRET || '').trim()),
       apiKeyConfigured: Boolean((process.env.MERCHANT_API_KEY || '').trim()),
+      hostedGatewayConfigured,
       serverNow: Date.now(),
     });
+  });
+
+  // ---------------- Safe Hosted Gateway Return Callback ----------------
+  // Never trusts query-param payment status; redirects to SPA which verifies order on server.
+  app.get('/api/payments/return', (req, res) => {
+    const orderId = sanitizeText(req.query.orderId || req.query.order_id, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.redirect(302, '/');
+      return;
+    }
+    res.redirect(302, `/?payment_order=${encodeURIComponent(orderId)}`);
   });
 
   // ---------------- Admin Auth Status / Claim / Login ----------------

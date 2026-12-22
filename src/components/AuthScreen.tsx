@@ -236,7 +236,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                 <p className="absolute bottom-2 left-3 right-3 text-xs font-bold text-white truncate">
-                  Intern to R9 Herd Tiers
+                  Intern to R6 Herd Tiers
                 </p>
               </div>
             </div>

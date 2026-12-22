@@ -1,18 +1,48 @@
-import rankInternModImg from '../assets/images/rank_intern_mod_1797706353496.jpg';
-import rankJuniorLeadImg from '../assets/images/rank_junior_lead_1797706353416.jpg';
-import rankMidPartnerImg from '../assets/images/rank_mid_partner_clean_1797706378622.jpg';
-import rankSeniorPartnerImg from '../assets/images/rank_senior_partner_1797706354015.jpg';
-import rankRegionalPartnerImg from '../assets/images/rank_regional_partner_1797706355644.jpg';
-import rankFoundingPartnerImg from '../assets/images/rank_founding_partner_1797706356516.jpg';
+import charInternModImg from '../assets/images/char_intern_mod_1797920735425.jpg';
+import charJuniorLeadImg from '../assets/images/char_junior_lead_1797920736816.jpg';
+import charMidPartnerImg from '../assets/images/char_mid_partner_1797920736675.jpg';
+import charSeniorPartnerImg from '../assets/images/char_senior_partner_1797920736336.jpg';
+import charRegionalPartnerImg from '../assets/images/char_regional_partner_1797920777553.jpg';
+import charFoundingPartnerImg from '../assets/images/char_founding_partner_1797920779536.jpg';
+import charTaskFeederImg from '../assets/images/char_task_feeder_clean_1797920822267.jpg';
+import charTaskMilkerImg from '../assets/images/char_task_milker_1797920780066.jpg';
+import charTaskCaretakerImg from '../assets/images/char_task_caretaker_1797920822274.jpg';
 
 export const RANK_ROLE_AVATARS: Record<string, string> = {
-  'mod-intern': rankInternModImg,
-  'mod-junior': rankJuniorLeadImg,
-  'mod-mid': rankMidPartnerImg,
-  'mod-senior': rankSeniorPartnerImg,
-  'mod-regional': rankRegionalPartnerImg,
-  'mod-founding': rankFoundingPartnerImg,
+  'mod-intern': charInternModImg,
+  'mod-junior': charJuniorLeadImg,
+  'mod-mid': charMidPartnerImg,
+  'mod-senior': charSeniorPartnerImg,
+  'mod-regional': charRegionalPartnerImg,
+  'mod-founding': charFoundingPartnerImg,
 };
+
+export const TASK_ROLE_META = [
+  {
+    id: 'feeder',
+    roleLabel: 'Feed Specialist',
+    taskTitle: 'Fresh Grass Feeding',
+    avatar: charTaskFeederImg,
+    ringGradient: 'from-[#4ade80] via-[#16a34a] to-[#065f46]',
+    badgeClass: 'bg-[#dcfce7] text-[#14532d] border-[#86efac]',
+  },
+  {
+    id: 'milker',
+    roleLabel: 'Dairy Inspector',
+    taskTitle: 'Dairy Milking & Quality',
+    avatar: charTaskMilkerImg,
+    ringGradient: 'from-[#38bdf8] via-[#0284c7] to-[#0f766e]',
+    badgeClass: 'bg-[#e0f2fe] text-[#0c4a6e] border-[#7dd3fc]',
+  },
+  {
+    id: 'caretaker',
+    roleLabel: 'Herd Caretaker',
+    taskTitle: 'Health & Grooming Care',
+    avatar: charTaskCaretakerImg,
+    ringGradient: 'from-[#fbbf24] via-[#d97706] to-[#15803d]',
+    badgeClass: 'bg-[#fef3c7] text-[#92400e] border-[#fcd34d]',
+  },
+] as const;
 
 export const LOGOS = {
   cleanSeal: '/assets/aistudio/WhatsApp_Image_2026-12-15_at_6.41.48_PM_5f8fee63.jpeg',
@@ -35,7 +65,7 @@ export const LOGOS = {
   farmLicenceCert: '/assets/aistudio/image_d5004499.png',
   duitnowLogo: '/assets/aistudio/images__3__24a21ed0.jpg',
   tngLogo: '/assets/aistudio/images__4__57164f0f.jpg',
-  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_12.12.30_PM_546dde1f.jpeg',
+  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-21_at_11.40.43_PM_4cf2f2e7.jpeg',
   withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
   rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
   referralCommissionTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-20_at_7.27.53_PM_c1fab877.jpeg',
@@ -144,6 +174,17 @@ export interface SiteConfig {
   whatsappGroupUrl?: string;
   telegramGroupEnabled?: boolean;
   telegramGroupUrl?: string;
+  dynamicBannerEnabled?: boolean;
+  dynamicBannerText?: string;
+  dynamicBannerStyle?: 'emerald' | 'gold' | 'royal' | 'ruby' | 'ocean';
+  siteHeadingColor?: string;
+  siteAccentColor?: string;
+  siteBodyTextColor?: string;
+  siteMutedTextColor?: string;
+  dailyTaskTitle?: string;
+  dailyTaskSubtitle?: string;
+  jobBoardTitle?: string;
+  jobBoardSubtitle?: string;
 }
 
 export interface InvestmentTier {
@@ -314,6 +355,8 @@ export interface ManagedUser {
   managementRole?: string | null;
   spinCredits?: number;
   totalSpinsUsed?: number;
+  realName?: string;
+  realNameVerified?: boolean;
 }
 
 export interface BoundPaymentAccount {
@@ -321,6 +364,7 @@ export interface BoundPaymentAccount {
   gatewayId: string;
   gatewayName: string;
   provider: GatewayProvider;
+  bankName?: string;
   accountName: string;
   accountNumber: string;
   boundAt: string;
@@ -335,6 +379,8 @@ export interface UserProfile {
   fundPassword: string;
   avatarLogo?: string;
   boundAccounts: BoundPaymentAccount[];
+  realName?: string;
+  realNameVerified?: boolean;
 }
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
@@ -496,6 +542,18 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   whatsappGroupUrl: 'https://chat.whatsapp.com/',
   telegramGroupEnabled: true,
   telegramGroupUrl: 'https://t.me/',
+  dynamicBannerEnabled: true,
+  dynamicBannerText:
+    'RGF Royal Goat Farm Official · Complete Daily Goat Tasks & Unlock Partner Rewards · Instant Verified Payouts',
+  dynamicBannerStyle: 'emerald',
+  siteHeadingColor: '',
+  siteAccentColor: '',
+  siteBodyTextColor: '',
+  siteMutedTextColor: '',
+  dailyTaskTitle: 'Goat Feeding Work • Suapan',
+  dailyTaskSubtitle: 'Feed Royal Goat Farm units with our specialist crew to earn daily returns',
+  jobBoardTitle: 'Daily Try Luck + Job',
+  jobBoardSubtitle: 'My Position · Partner Career & Avatars · Story',
 };
 
 export const DEFAULT_TIERS: InvestmentTier[] = [
@@ -624,60 +682,6 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     enabled: true,
     locked: true,
     logoSrc: LOGOS.brightCrownCrest,
-  },
-  {
-    id: 'r7',
-    levelCode: 'R7',
-    category: 'dairy',
-    name: 'R7 · Sultanate Herd Pavilion',
-    subtitle: '250 Daily Orders • RM 10.00 / Order',
-    dailyRate: 3.85,
-    minAmount: 65000,
-    durationDays: 365,
-    maxRounds: 250,
-    taskReward: 10.0,
-    stockLabel: '250 Goats (Pedigree Pavilion)',
-    bonus: '30d: RM 75,000 • 365d: RM 912,500',
-    featured: false,
-    enabled: true,
-    locked: true,
-    logoSrc: LOGOS.rubyRoyalCrest,
-  },
-  {
-    id: 'r8',
-    levelCode: 'R8',
-    category: 'dairy',
-    name: 'R8 · Grand Royal Ranch',
-    subtitle: '400 Daily Orders • RM 13.00 / Order',
-    dailyRate: 4.0,
-    minAmount: 130000,
-    durationDays: 365,
-    maxRounds: 400,
-    taskReward: 13.0,
-    stockLabel: '400 Goats (National Supply Ranch)',
-    bonus: '30d: RM 156,000 • 365d: RM 1,898,000',
-    featured: false,
-    enabled: true,
-    locked: true,
-    logoSrc: LOGOS.emeraldCrown,
-  },
-  {
-    id: 'r9',
-    levelCode: 'R9',
-    category: 'dairy',
-    name: 'R9 · Supreme Crown Dominion',
-    subtitle: '600 Daily Orders • RM 18.00 / Order',
-    dailyRate: 4.17,
-    minAmount: 259200,
-    durationDays: 365,
-    maxRounds: 600,
-    taskReward: 18.0,
-    stockLabel: '600 Goats (Executive Dominion)',
-    bonus: '30d: RM 324,000 • 365d: RM 3,942,000',
-    featured: true,
-    enabled: true,
-    locked: true,
-    logoSrc: LOGOS.darkGreenGold,
   },
   {
     id: 'g1',

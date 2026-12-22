@@ -79,7 +79,7 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
       image: largeGoatFlockImg,
       alt: 'Flock of 30+ real Boer, Saanen, and baby kids grazing fresh green grass pasture',
       title: 'R-Level Grazing Herd Plans',
-      subtitle: 'Intern to R9 · Large herd grazing daily across open pasture',
+      subtitle: 'Intern to R6 · Large herd grazing daily across open pasture',
       cta: 'View Income Plans',
       tab: 'dairy' as const,
       meta: '30+ Goats & Kids · Daily Yields'
@@ -113,10 +113,10 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
       onMouseLeave={() => setIsPaused(false)}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="mx-3.5 relative rounded-2xl overflow-hidden border border-[#cde0d1] border-b-[3px] bg-white shadow-sm select-none"
+      className="mx-3.5 relative rounded-2xl overflow-hidden border border-[#b9dbc4] border-b-[4px] bg-white shadow-sm select-none"
     >
-      {/* Fixed height slide viewport */}
-      <div className="relative w-full h-[206px] sm:h-[234px] overflow-hidden">
+      {/* Compact fixed height slide viewport so menu tiles remain visible above the fold */}
+      <div className="relative w-full h-[142px] sm:h-[162px] overflow-hidden">
         {/* SLIDE 1: Primary Hero -> Direct to Income Plans */}
         {activeSlide === 0 && (
           <div
@@ -129,40 +129,41 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
                 onOpenIncomePlans('dairy');
               }
             }}
-            className="relative w-full h-full flex items-stretch cursor-pointer group focus-visible:outline-none"
+            className="relative w-full h-full flex items-stretch cursor-pointer group focus-visible:outline-none animate-pop-in"
           >
             <div className="absolute inset-0 bg-[#e8f5e9]">
               <img
                 src={LOGOS.goatFarmWide}
                 alt="Royal Goat Farm Pasture"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-right transition-transform duration-700 group-hover:scale-[1.03]"
+                className="w-full h-full object-cover object-[78%_30%] transition-transform duration-700 group-hover:scale-[1.04]"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#f4faf5] via-[#f4faf5]/94 to-transparent w-[72%]" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#f3fbf5] via-[#f3fbf5]/96 via-52% to-transparent" />
             </div>
 
-            <div className="relative z-10 p-4 pb-8 flex flex-col justify-between w-[68%] sm:w-[64%]">
+            <div className="relative z-10 px-3.5 py-2.5 pb-5 flex flex-col justify-between w-[66%] sm:w-[62%]">
               <div>
-                <h2 className="text-[17px] sm:text-[19px] font-extrabold text-[#14532d] leading-[1.18] tracking-tight text-balance">
+                <h2 className="text-[15.5px] sm:text-[17.5px] font-extrabold text-[#14532d] leading-[1.14] tracking-tight text-balance">
                   {siteConfig.heroTitle}
                 </h2>
-                <p className="text-[11px] sm:text-xs text-[#3f5949] font-medium mt-1.5 leading-snug line-clamp-2">
+                <p className="text-[10.5px] sm:text-[11px] text-[#355240] font-semibold mt-1 leading-snug line-clamp-2">
                   {siteConfig.heroSubtitle}
                 </p>
               </div>
-              <div className="mt-2">
+              <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onOpenIncomePlans('dairy');
                   }}
-                  className="relative overflow-hidden bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] active:border-b-0 active:translate-y-[2px] text-white font-bold text-xs px-4 py-2 rounded-xl shadow-sm transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="relative overflow-hidden bg-gradient-to-b from-[#22c55e] to-[#15803d] hover:from-[#16a34a] hover:to-[#14532d] border-b-[3px] border-[#0f3d21] active:border-b active:translate-y-[2px] text-white font-extrabold text-[11px] px-3.5 py-1.5 rounded-xl shadow-[0_6px_14px_-4px_rgba(21,128,61,0.55)] transition-all inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
+                  <span className="absolute inset-y-0 w-9 bg-white/30 rgf-sheen-fast pointer-events-none" />
                   <span className="relative">{siteConfig.heroButtonText}</span>
-                  <ArrowRight className="w-3.5 h-3.5 relative" />
+                  <ArrowRight className="w-3 h-3 relative" />
                 </button>
-                <p className="text-[10.5px] font-semibold text-[#14532d] mt-1.5 truncate">
+                <p className="text-[9.5px] font-bold text-[#14532d] truncate max-w-full">
                   {siteConfig.heroStatusText}
                 </p>
               </div>
@@ -194,25 +195,25 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
                     onOpenIncomePlans(slide.tab);
                   }
                 }}
-                className="relative w-full h-full cursor-pointer group focus-visible:outline-none"
+                className="relative w-full h-full cursor-pointer group focus-visible:outline-none animate-pop-in"
               >
                 <img
                   src={slide.image}
                   alt={slide.alt}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.03]"
+                  className="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.04]"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/82 via-black/35 to-black/15" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/32 to-black/10" />
 
-                <div className="absolute inset-x-0 bottom-0 z-10 p-4 pb-8 flex items-end justify-between gap-3">
+                <div className="absolute inset-x-0 bottom-0 z-10 px-3.5 py-2.5 pb-5 flex items-end justify-between gap-2.5">
                   <div className="min-w-0 text-white">
-                    <p className="text-[10px] font-semibold text-emerald-200 truncate">
+                    <p className="text-[9.5px] font-bold text-emerald-200 truncate">
                       {slide.meta}
                     </p>
-                    <h2 className="text-[16px] sm:text-[18px] font-extrabold leading-tight truncate mt-0.5">
+                    <h2 className="text-[14.5px] sm:text-[16px] font-extrabold leading-tight truncate mt-0.5">
                       {slide.title}
                     </h2>
-                    <p className="text-[11px] text-white/90 truncate mt-0.5">
+                    <p className="text-[10px] text-white/90 truncate">
                       {slide.subtitle}
                     </p>
                   </div>
@@ -223,10 +224,10 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
                       e.stopPropagation();
                       onOpenIncomePlans(slide.tab);
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-[#16a34a] hover:bg-[#15803d] border-b-[3px] border-[#14532d] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm"
+                    className="relative overflow-hidden px-3 py-1.5 rounded-xl bg-gradient-to-b from-[#22c55e] to-[#15803d] border-b-[3px] border-[#0f3d21] active:border-b active:translate-y-[1px] text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-md"
                   >
-                    <span>{slide.cta}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span className="relative">{slide.cta}</span>
+                    <ArrowRight className="w-3 h-3 relative" />
                   </button>
                 </div>
               </div>
@@ -238,17 +239,17 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
           type="button"
           onClick={goPrev}
           aria-label="Previous slide"
-          className="absolute left-1.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-xs transition"
+          className="absolute left-1.5 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-xs transition"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
           onClick={goNext}
           aria-label="Next slide"
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-xs transition"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 text-white flex items-center justify-center backdrop-blur-xs transition"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="w-3.5 h-3.5" />
         </button>
 
         {/* Bottom Slider Dots */}
@@ -266,8 +267,8 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
                 aria-label={
                   idx === 1 ? 'Watch Real Goat Farm Video' : `Go to slide ${idx + 1}`
                 }
-                className={`pointer-events-auto h-2 rounded-full transition-all ${
-                  isCurrent ? 'w-6 bg-[#22c55e] shadow-xs' : 'w-2 bg-white/70 hover:bg-white'
+                className={`pointer-events-auto h-1.5 rounded-full transition-all duration-300 ${
+                  isCurrent ? 'w-5 bg-[#22c55e] shadow-xs' : 'w-1.5 bg-white/75 hover:bg-white'
                 }`}
               />
             );
@@ -275,11 +276,11 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
         </div>
       </div>
 
-      {/* Clean Slide Selector Strip Below Hero Stage */}
-      <div className="bg-[#f4faf5] border-t border-[#dcebe0] px-2.5 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto scrollbar-none">
+      {/* Compact 3D Slide Selector Strip Below Hero Stage */}
+      <div className="bg-[#f2faf4] border-t border-[#d4e8da] px-2 py-1 flex items-center justify-between gap-1 overflow-x-auto scrollbar-none">
         {[
           { idx: 0, label: 'Royal Farm' },
-          { idx: 1, label: 'Real Goat Video' },
+          { idx: 1, label: 'Real Video' },
           { idx: 2, label: 'Large Flock' },
           { idx: 3, label: 'Eating Grass' },
           { idx: 4, label: 'Hillside Kids' }
@@ -293,10 +294,10 @@ export const HeroFarmSlider: React.FC<HeroFarmSliderProps> = ({
                 e.stopPropagation();
                 setActiveSlide(item.idx);
               }}
-              className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[10.5px] font-bold whitespace-nowrap shrink-0 transition ${
+              className={`min-h-[26px] px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap shrink-0 transition-all ${
                 active
-                  ? 'bg-[#14532d] text-white shadow-2xs'
-                  : 'text-[#3f5949] hover:bg-[#e3f1e6]'
+                  ? 'bg-gradient-to-b from-[#16a34a] to-[#14532d] border-b-2 border-[#052e16] text-white shadow-xs'
+                  : 'text-[#3f5949] hover:bg-[#dff1e4]'
               }`}
             >
               {item.label}

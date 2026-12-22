@@ -124,6 +124,97 @@ export const sanitizeHttpUrl = (raw?: string): string => {
   }
 };
 
+export type DynamicBannerStyle = 'emerald' | 'gold' | 'royal' | 'ruby' | 'ocean';
+
+const DYNAMIC_BANNER_THEMES: Record<
+  DynamicBannerStyle,
+  { wrap: string; badge: string; label: string; swatch: string }
+> = {
+  emerald: {
+    wrap: 'bg-gradient-to-r from-[#064e3b] via-[#15803d] to-[#0f766e] border-[#042f2e] text-white',
+    badge: 'bg-amber-300 text-[#052e16]',
+    label: 'Emerald',
+    swatch: '#15803d',
+  },
+  gold: {
+    wrap: 'bg-gradient-to-r from-[#78350f] via-[#b45309] to-[#a16207] border-[#451a03] text-amber-50',
+    badge: 'bg-white text-[#78350f]',
+    label: 'Royal Gold',
+    swatch: '#b45309',
+  },
+  royal: {
+    wrap: 'bg-gradient-to-r from-[#312e81] via-[#4338ca] to-[#6d28d9] border-[#1e1b4b] text-indigo-50',
+    badge: 'bg-amber-300 text-[#1e1b4b]',
+    label: 'Royal Violet',
+    swatch: '#4f46e5',
+  },
+  ruby: {
+    wrap: 'bg-gradient-to-r from-[#881337] via-[#be123c] to-[#9f1239] border-[#4c0519] text-rose-50',
+    badge: 'bg-amber-200 text-[#4c0519]',
+    label: 'Ruby Luxe',
+    swatch: '#be123c',
+  },
+  ocean: {
+    wrap: 'bg-gradient-to-r from-[#0c4a6e] via-[#0284c7] to-[#0e7490] border-[#082f49] text-sky-50',
+    badge: 'bg-emerald-300 text-[#082f49]',
+    label: 'Ocean Blue',
+    swatch: '#0284c7',
+  },
+};
+
+export const DYNAMIC_BANNER_STYLE_OPTIONS = (
+  Object.keys(DYNAMIC_BANNER_THEMES) as DynamicBannerStyle[]
+).map((key) => ({
+  id: key,
+  label: DYNAMIC_BANNER_THEMES[key].label,
+  swatch: DYNAMIC_BANNER_THEMES[key].swatch,
+}));
+
+export const DynamicAdminTextBar: React.FC<{
+  siteConfig: SiteConfig;
+  isPreview?: boolean;
+  className?: string;
+}> = ({ siteConfig, isPreview = false, className = '' }) => {
+  const enabled = siteConfig.dynamicBannerEnabled ?? true;
+  const text = (siteConfig.dynamicBannerText || '').trim();
+  if (!isPreview && (!enabled || !text)) return null;
+
+  const displayText =
+    text || 'Enter any custom announcement text in Admin Panel to display it live here.';
+  const styleKey: DynamicBannerStyle =
+    siteConfig.dynamicBannerStyle && DYNAMIC_BANNER_THEMES[siteConfig.dynamicBannerStyle]
+      ? siteConfig.dynamicBannerStyle
+      : 'emerald';
+  const theme = DYNAMIC_BANNER_THEMES[styleKey];
+  const shouldScroll = displayText.length > 42;
+
+  return (
+    <div
+      className={`${isPreview ? '' : 'mx-3.5'} ${className} relative overflow-hidden rounded-xl border-b-[2.5px] px-2 py-1.5 flex items-center gap-2 shadow-xs ${theme.wrap}`}
+    >
+      <span className="rgf-sheen-fast" aria-hidden="true" />
+      <span
+        className={`relative z-10 shrink-0 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider inline-flex items-center gap-0.5 shadow-2xs ${theme.badge}`}
+      >
+        <Sparkles className="w-2.5 h-2.5" />
+        Live
+      </span>
+      <div className="relative z-10 flex-1 min-w-0 overflow-hidden">
+        {shouldScroll ? (
+          <div className="rgf-marquee-track text-[10.5px] font-extrabold tracking-tight">
+            <span className="pr-10">{displayText}</span>
+            <span className="pr-10" aria-hidden="true">
+              {displayText}
+            </span>
+          </div>
+        ) : (
+          <p className="text-[10.5px] font-extrabold tracking-tight truncate">{displayText}</p>
+        )}
+      </div>
+    </div>
+  );
+};
+
 interface TopCommunityNotifBarProps {
   siteConfig: SiteConfig;
   isDarkTheme?: boolean;
@@ -163,25 +254,25 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
 
   return (
     <div
-      className={`${isPreview ? '' : 'mx-3.5'} rounded-2xl border px-3 py-2.5 shadow-xs animate-pop-in ${
+      className={`${isPreview ? '' : 'mx-3.5'} rounded-2xl border border-b-[3px] px-2.5 py-1.5 shadow-xs animate-pop-in ${
         isDarkTheme
           ? 'bg-gradient-to-r from-[#0e2a20] via-[#102e26] to-[#0f2533] border-[#255442] text-[#ecfdf5]'
-          : 'bg-gradient-to-r from-[#eefbf2] via-[#ffffff] to-[#edf6fd] border-[#c8e4d2] text-[#132a1c]'
+          : 'bg-gradient-to-r from-[#eefbf2] via-[#ffffff] to-[#edf6fd] border-[#b7dcc5] text-[#132a1c]'
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
               isDarkTheme ? 'bg-emerald-500/20 text-emerald-300' : 'bg-[#dcfce7] text-[#15803d]'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3 h-3" />
           </span>
-          <div className="min-w-0">
-            <p className="text-[11.5px] font-extrabold leading-tight truncate">{title}</p>
+          <div className="min-w-0 flex items-baseline gap-1.5 truncate">
+            <p className="text-[11px] font-extrabold leading-tight truncate">{title}</p>
             <p
-              className={`text-[10px] leading-tight truncate mt-0.5 ${
+              className={`text-[9.5px] leading-tight truncate hidden sm:block ${
                 isDarkTheme ? 'text-[#9ec0ac]' : 'text-[#4b6355]'
               }`}
             >
@@ -195,29 +286,29 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
             type="button"
             onClick={onDismiss}
             aria-label="Close community group notification"
-            className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition ${
+            className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition ${
               isDarkTheme
                 ? 'text-[#9ec0ac] hover:bg-white/10'
                 : 'text-[#4b6355] hover:bg-black/5'
             }`}
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3 h-3" />
           </button>
         )}
       </div>
 
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-1.5 flex items-center gap-2">
         {showWa && (
           <a
             href={waUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={isPreview ? (e) => e.preventDefault() : undefined}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-[10.5px] font-extrabold shadow-xs transition active:scale-[0.98]"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-b from-[#22c55e] to-[#16a34a] border-b-[2.5px] border-[#14532d] active:translate-y-[1px] active:border-b text-white text-[10.5px] font-extrabold shadow-xs transition"
           >
-            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <MessageCircle className="w-3 h-3 shrink-0" />
             <span className="truncate">{t.whatsappGroup}</span>
-            <ExternalLink className="w-2.5 h-2.5 opacity-80 shrink-0" />
+            <ExternalLink className="w-2.5 h-2.5 opacity-85 shrink-0" />
           </a>
         )}
         {showTg && (
@@ -226,7 +317,7 @@ export const TopCommunityNotifBar: React.FC<TopCommunityNotifBarProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             onClick={isPreview ? (e) => e.preventDefault() : undefined}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-[10.5px] font-extrabold shadow-xs transition active:scale-[0.98]"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-b-[2.5px] border-[#075985] active:translate-y-[1px] active:border-b text-white text-[10.5px] font-extrabold shadow-xs transition"
           >
             <Send className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t.telegramGroup}</span>

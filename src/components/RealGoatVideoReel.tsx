@@ -52,7 +52,7 @@ const REEL_SCENES: ReelScene[] = [
     id: 'grazing-wide',
     image: goatHerdGrazingImg,
     caption: 'Midday Green Pasture Grazing',
-    subcaption: 'Active R1–R9 herd grazing fresh clover in royal ranch paddock',
+    subcaption: 'Active R1–R6 herd grazing fresh clover in royal ranch paddock',
     alt: 'Mixed Boer and dairy goats grazing fresh green clover',
     panClass: 'scale-[1.11] translate-x-1.5 translate-y-0.5'
   },
@@ -205,23 +205,23 @@ export const RealGoatVideoReel: React.FC<RealGoatVideoReelProps> = ({
       </svg>
 
       {/* Top Video Controls Bar */}
-      <div className="absolute top-2.5 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
-        <div className="flex items-center gap-1.5 pointer-events-auto">
+      <div className="absolute top-1.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-1.5 pointer-events-none">
+        <div className="flex items-center gap-1 pointer-events-auto">
           <button
             type="button"
             onClick={handleTogglePlay}
             aria-label={isPlaying ? 'Pause goat farm video' : 'Play goat farm video'}
-            className="min-h-[34px] px-2.5 py-1 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[10.5px] font-bold inline-flex items-center gap-1.5 border border-white/20 transition whitespace-nowrap shrink-0"
+            className="min-h-[26px] px-2 py-0.5 rounded-lg bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[9.5px] font-bold inline-flex items-center gap-1 border border-white/20 transition whitespace-nowrap shrink-0"
           >
             {isPlaying ? (
               <>
-                <Pause className="w-3 h-3 text-[#4ade80] fill-[#4ade80]" />
+                <Pause className="w-2.5 h-2.5 text-[#4ade80] fill-[#4ade80]" />
                 <span>Pause</span>
               </>
             ) : (
               <>
-                <Play className="w-3 h-3 text-[#4ade80] fill-[#4ade80]" />
-                <span>Play Video</span>
+                <Play className="w-2.5 h-2.5 text-[#4ade80] fill-[#4ade80]" />
+                <span>Play</span>
               </>
             )}
           </button>
@@ -229,9 +229,9 @@ export const RealGoatVideoReel: React.FC<RealGoatVideoReelProps> = ({
           <button
             type="button"
             onClick={handleGoatVoiceTap}
-            className="min-h-[34px] px-2.5 py-1 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[10.5px] font-bold inline-flex items-center gap-1 border border-white/20 transition whitespace-nowrap shrink-0"
+            className="min-h-[26px] px-2 py-0.5 rounded-lg bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[9.5px] font-bold inline-flex items-center gap-1 border border-white/20 transition whitespace-nowrap shrink-0"
           >
-            <span>Goat Voice</span>
+            <span>Voice</span>
           </button>
         </div>
 
@@ -239,7 +239,7 @@ export const RealGoatVideoReel: React.FC<RealGoatVideoReelProps> = ({
           type="button"
           onClick={onToggleSound}
           aria-label={soundEnabled ? 'Mute goat sound' : 'Turn on goat sound'}
-          className={`pointer-events-auto min-h-[34px] px-2.5 py-1 rounded-xl backdrop-blur-xs text-[10.5px] font-bold inline-flex items-center gap-1.5 border transition whitespace-nowrap shrink-0 ${
+          className={`pointer-events-auto min-h-[26px] px-2 py-0.5 rounded-lg backdrop-blur-xs text-[9.5px] font-bold inline-flex items-center gap-1 border transition whitespace-nowrap shrink-0 ${
             soundEnabled
               ? 'bg-[#16a34a]/90 text-white border-[#86efac]'
               : 'bg-black/60 hover:bg-black/80 text-white border-white/20'
@@ -247,26 +247,26 @@ export const RealGoatVideoReel: React.FC<RealGoatVideoReelProps> = ({
         >
           {soundEnabled ? (
             <>
-              <Volume2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Sound ON</span>
+              <Volume2 className="w-3 h-3 shrink-0" />
+              <span>ON</span>
             </>
           ) : (
             <>
-              <VolumeX className="w-3.5 h-3.5 shrink-0" />
-              <span>Sound OFF</span>
+              <VolumeX className="w-3 h-3 shrink-0" />
+              <span>OFF</span>
             </>
           )}
         </button>
       </div>
 
       {/* Bottom Video Caption, Scrubber Timeline & Income Plans Button */}
-      <div className="absolute inset-x-0 bottom-0 z-10 px-3.5 pb-6 pt-5 space-y-2">
+      <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-4 pt-3 space-y-1">
         <div className="flex items-end justify-between gap-2">
           <div className="min-w-0 text-white">
-            <h2 className="text-[13.5px] sm:text-[15px] font-extrabold leading-tight truncate">
+            <h2 className="text-[12.5px] sm:text-[14px] font-extrabold leading-tight truncate">
               {activeScene.caption}
             </h2>
-            <p className="text-[10.5px] text-emerald-100/95 truncate mt-0.5">
+            <p className="text-[9.5px] text-emerald-100/95 truncate">
               {activeScene.subcaption}
             </p>
           </div>
@@ -277,10 +277,10 @@ export const RealGoatVideoReel: React.FC<RealGoatVideoReelProps> = ({
               e.stopPropagation();
               onOpenIncomePlans();
             }}
-            className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-sm"
+            className="min-h-[28px] px-2.5 py-1 rounded-lg bg-gradient-to-b from-[#22c55e] to-[#15803d] border-b-2 border-[#052e16] text-white text-[10px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-sm"
           >
-            <span>Income Plans</span>
-            <ArrowRight className="w-3 h-3" />
+            <span>Plans</span>
+            <ArrowRight className="w-2.5 h-2.5" />
           </button>
         </div>
 

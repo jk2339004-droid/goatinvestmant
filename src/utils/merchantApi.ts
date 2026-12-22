@@ -31,6 +31,8 @@ export interface ServerMerchantOrder {
   providerRef?: string;
   userWalletCreditedAt?: number;
   remainingSeconds: number;
+  checkoutUrl?: string;
+  hostedGatewayConfigured?: boolean;
 }
 
 export interface MerchantAdminStatus {
