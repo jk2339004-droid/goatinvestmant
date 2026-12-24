@@ -195,6 +195,7 @@ export async function renderBrandedDuitNowSlipDataUrl(params: {
   accountNumber: string;
   amount: number;
   orderId: string;
+  logoSrc?: string;
 }): Promise<string> {
   const qrDataUrl = await renderQrCodeDataUrl(params.payload, params.provider);
 
@@ -220,16 +221,36 @@ export async function renderBrandedDuitNowSlipDataUrl(params: {
   ctx.fillStyle = grad;
   ctx.fillRect(16, 16, canvas.width - 32, 108);
 
+  // Optional Admin-configured Gateway Logo badge inside header
+  if (params.logoSrc) {
+    try {
+      const logoImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        if (!params.logoSrc!.startsWith('data:')) {
+          image.crossOrigin = 'anonymous';
+        }
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('Logo load failed'));
+        image.src = params.logoSrc!;
+      });
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(34, 34, 72, 72);
+      ctx.drawImage(logoImg, 38, 38, 64, 64);
+    } catch {
+      // skip logo gracefully if blocked by CORS
+    }
+  }
+
   ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
   ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-  ctx.fillText('MALAYSIA NATIONAL QR · DUITNOW', canvas.width / 2, 62);
+  ctx.fillText('MALAYSIA NATIONAL QR · DUITNOW', canvas.width / 2 + (params.logoSrc ? 24 : 0), 62);
 
   ctx.fillStyle = '#FEF08A';
   ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
   ctx.fillText(
     `AUTO-FILLED AMOUNT: RM ${params.amount.toFixed(2)}`,
-    canvas.width / 2,
+    canvas.width / 2 + (params.logoSrc ? 24 : 0),
     98
   );
 
@@ -428,5 +449,35 @@ export async function compressReceiptImage(file: File): Promise<string> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL('image/jpeg', 0.8);
+}
+
+export async function compressLogoImage(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read logo file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Invalid logo image format.'));
+    image.src = dataUrl;
+  });
+
+  const size = 180;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, size, size);
+  const scale = Math.min(size / img.width, size / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+  return canvas.toDataURL('image/png');
 }
 

@@ -65,7 +65,7 @@ import {
   LOGO_OPTIONS,
   LOGOS
 } from '../types/rgf';
-import { processUploadedQrImage, isEmvCoPayload } from '../utils/duitnowQr';
+import { processUploadedQrImage, isEmvCoPayload, compressLogoImage } from '../utils/duitnowQr';
 
 type AdminTab =
   | 'analytics'
@@ -566,6 +566,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleGatewayLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingGateway) return;
+    try {
+      const logoDataUrl = await compressLogoImage(file);
+      setEditingGateway((prev) => (prev ? { ...prev, logoSrc: logoDataUrl } : prev));
+      showToast('Gateway logo uploaded! Click Save Gateway to apply on QR & checkout.');
+    } catch {
+      showToast('Could not read logo file. Please upload a PNG, JPG, or WebP image.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleExportConfig = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -956,30 +970,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-[#3f5949] block mb-1">Check-In (RM)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min={0}
-                    value={siteConfig.dailyCheckInBonus}
-                    onChange={(e) =>
-                      updateConfig('dailyCheckInBonus', Math.max(0, Number(e.target.value) || 0))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-bold tabular-nums"
-                  />
+                  <label className="font-bold text-[#64748b] block mb-1">Daily Check-In</label>
+                  <div className="w-full px-3 py-2 rounded-xl border border-[#fca5a5] bg-[#fef2f2] font-black text-[#991b1b] text-[11px] flex items-center justify-center">
+                    CLOSED (RM 0.00)
+                  </div>
                 </div>
               </div>
 
-              {/* Dedicated VIP Daily Bonus Spin Manager */}
+              {/* Dedicated Paid-Plan Upgrade Bonus Spin Manager */}
               <div className="bg-[#fffef5] border border-[#f59e0b]/60 rounded-2xl p-3.5 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="font-extrabold text-[#92400e] flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#d97706]" />
-                      <span>VIP Daily Bonus Spin Settings</span>
+                      <span>Paid-Plan Upgrade Spin Settings</span>
                     </h4>
                     <p className="text-[10.5px] text-[#78350f]">
-                      Control eligibility, 24h cooldown, actual win RM range &amp; showcase wheel prizes.
+                      Control wheel enablement, real winnable RM prizes &amp; showcase prizes (1 spin per new paid plan upgrade).
                     </p>
                   </div>
                   <button
@@ -987,7 +994,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     onClick={onAdminResetDailyProgress}
                     className="px-2.5 py-1.5 rounded-lg bg-[#fef3c7] hover:bg-[#fde68a] border border-[#f59e0b] text-[#78350f] text-[10.5px] font-extrabold transition"
                   >
-                    Reset Daily / Cooldown
+                    Reset Paid Task Progress
                   </button>
                 </div>
 
@@ -1392,6 +1399,74 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
 
+                {/* Admin-Editable Gateway Logo (Displayed on QR Card, Header, Slip & Selector) */}
+                <div className="bg-[#f0f9ff] border border-[#bae6fd] rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center gap-3 text-xs">
+                  <div className="w-14 h-14 rounded-xl bg-white border-2 border-[#7dd3fc] flex items-center justify-center overflow-hidden shrink-0 shadow-2xs">
+                    <img
+                      src={
+                        editingGateway.logoSrc ||
+                        (editingGateway.provider === 'duitnow'
+                          ? LOGOS.duitnowLogo
+                          : editingGateway.provider === 'tng'
+                          ? LOGOS.tngLogo
+                          : LOGOS.darkGreenGold)
+                      }
+                      alt={editingGateway.name}
+                      onError={(e) => {
+                        const fallback =
+                          editingGateway.provider === 'duitnow'
+                            ? LOGOS.duitnowLogo
+                            : editingGateway.provider === 'tng'
+                            ? LOGOS.tngLogo
+                            : LOGOS.darkGreenGold;
+                        if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                      }}
+                      className="w-full h-full object-contain p-0.5"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <p className="font-extrabold text-[#0c4a6e]">
+                      Gateway Logo (Shows Inside Payment QR Card &amp; Checkout)
+                    </p>
+                    <input
+                      type="text"
+                      value={
+                        editingGateway.logoSrc?.startsWith('data:')
+                          ? '[Uploaded Logo Stored]'
+                          : editingGateway.logoSrc || ''
+                      }
+                      onChange={(e) => {
+                        if (!e.target.value.startsWith('[Uploaded')) {
+                          setEditingGateway({ ...editingGateway, logoSrc: e.target.value });
+                        }
+                      }}
+                      placeholder="Paste logo https:// URL or upload PNG/JPG"
+                      className="w-full px-3 py-1.5 rounded-xl border border-[#bae6fd] bg-white text-[11px]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label className="px-3 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Logo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleGatewayLogoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {editingGateway.logoSrc && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingGateway({ ...editingGateway, logoSrc: '' })}
+                        className="px-2.5 py-2 rounded-xl bg-white border border-[#fca5a5] text-[#b91c1c] text-[10.5px] font-bold hover:bg-[#fef2f2]"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* QR Upload + EMVCo Payload Decoder */}
                 <div className="bg-[#f7f9f5] border border-[#cde0d1] rounded-2xl p-3.5 space-y-3 text-xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -1532,7 +1607,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   }`}
                 >
                   <div className="w-12 h-12 rounded-xl bg-white border border-[#cde0d1] flex items-center justify-center shrink-0 overflow-hidden">
-                    {gw.qrImageSrc ? (
+                    {gw.logoSrc ? (
+                      <img
+                        src={gw.logoSrc}
+                        alt={gw.name}
+                        onError={(e) => {
+                          const fallback =
+                            gw.provider === 'duitnow'
+                              ? LOGOS.duitnowLogo
+                              : gw.provider === 'tng'
+                              ? LOGOS.tngLogo
+                              : LOGOS.darkGreenGold;
+                          if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                        }}
+                        className="w-full h-full object-contain p-0.5"
+                      />
+                    ) : gw.qrImageSrc ? (
                       <img
                         src={gw.qrImageSrc}
                         alt={gw.name}

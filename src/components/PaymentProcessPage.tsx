@@ -69,6 +69,24 @@ interface PaymentProcessPageProps {
   showToast: (msg: string) => void;
 }
 
+function resolveDefaultProviderLogo(provider: GatewayProvider): string {
+  if (provider === 'duitnow') return LOGOS.duitnowLogo;
+  if (provider === 'tng') return LOGOS.tngLogo;
+  return LOGOS.darkGreenGold;
+}
+
+function resolveGatewayLogo(gw: PaymentGateway): string {
+  const raw = (gw.logoSrc || '').trim();
+  if (raw) {
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+      return raw;
+    }
+    const safeUrl = safeExternalUrl(raw);
+    if (safeUrl) return safeUrl;
+  }
+  return resolveDefaultProviderLogo(gw.provider);
+}
+
 function getProviderTheme(provider: GatewayProvider) {
   switch (provider) {
     case 'duitnow':
@@ -172,16 +190,9 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   const isExpired = secondsLeft <= 0 || paymentPhase === 'expired';
   const projectedBalance = Number((walletBalance + amount).toFixed(2));
 
-  // Strict countdown timer — automatically closes order at 00:00 if unpaid
+  // Strict countdown timer — single stable interval, automatically closes order at 00:00 if unpaid
   useEffect(() => {
     if (paymentPhase !== 'idle') return;
-    if (secondsLeft <= 0) {
-      setPaymentPhase('expired');
-      setTrackerStatusText(
-        'Order closed: payment timer expired without verified transfer. Wallet unchanged.'
-      );
-      return;
-    }
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -195,7 +206,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [secondsLeft, paymentPhase]);
+  }, [paymentPhase]);
 
   // Build authentic EMVCo Dynamic QR (Tag 01=12, Tag 54=exact RM amount, valid CRC16)
   useEffect(() => {
@@ -323,7 +334,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
         );
       }
     },
-    [onFinishOrder, onServerOrderPaid]
+    [onServerOrderPaid]
   );
 
   // Create authoritative order on Express backend + subscribe to real-time SSE updates
@@ -408,7 +419,7 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       setPaymentPhase('rejected');
       setLastCheckedLabel('Verification Closed');
     }
-  }, [paymentPhase, matchedTrackedRequest, onFinishOrder]);
+  }, [paymentPhase, matchedTrackedRequest]);
 
   // Periodic server poll safety net while open (every 8s)
   useEffect(() => {
@@ -464,7 +475,8 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
             accountName: selectedGateway.accountName,
             accountNumber: selectedGateway.accountNumber,
             amount,
-            orderId
+            orderId,
+            logoSrc: resolveGatewayLogo(selectedGateway)
           })
         : qrDataUrl || selectedGateway.qrImageSrc;
 
@@ -584,28 +596,19 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       return;
     }
 
-    // Fallback when server unreachable: keep strict pending mode (never fake credit when approval required)
-    const fallbackMode: 'completed' | 'pending' = requireDepositApproval ? 'pending' : 'completed';
+    // Fallback when server unreachable: ALWAYS keep strict pending mode (never fake self-credit!)
     const createdId = onSubmitPayment(
       selectedGateway,
       cleanRef,
-      fallbackMode,
+      'pending',
       receiptImage || undefined
     );
     if (createdId) {
       setTrackedRequestId(createdId);
     }
 
-    if (fallbackMode === 'pending') {
-      setPaymentPhase('tracking');
-      setLastCheckedLabel('Pending · Auto-tracking live');
-    } else {
-      setPaymentPhase('success');
-      setLastCheckedLabel('Confirmed · Paid');
-      window.setTimeout(() => {
-        onFinishOrder('profile');
-      }, 1800);
-    }
+    setPaymentPhase('tracking');
+    setLastCheckedLabel('Pending · Auto-tracking live');
   }, [
     selectedGateway,
     paymentPhase,
@@ -613,10 +616,8 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
     orderId,
     referenceNote,
     receiptImage,
-    requireDepositApproval,
     applyServerOrderState,
     onSubmitPayment,
-    onFinishOrder,
     showToast
   ]);
 
@@ -771,6 +772,13 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                   <p className="text-[28px] font-extrabold text-[#132a1c] tabular-nums leading-tight mt-0.5">
                     MYR {amount.toFixed(2)}
                   </p>
+                </div>
+
+                <div className="bg-[#ecfdf5] border border-[#34d399] rounded-xl px-3 py-2 text-left text-[11px] text-[#065f46] leading-snug">
+                  <strong className="font-extrabold">SMS Confirmation:</strong>{' '}
+                  Payment of <strong>RM {amount.toFixed(2)}</strong> received for order{' '}
+                  <span className="font-mono font-bold">{orderId}</span>. Your wallet balance has been updated to{' '}
+                  <strong>RM {walletBalance.toFixed(2)}</strong>.
                 </div>
 
                 <div className="bg-[#f4faf5] border border-[#86efac] rounded-2xl p-3 text-left text-[11.5px] space-y-1.5 tabular-nums">
@@ -1046,7 +1054,6 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {enabledGateways.map((gw) => {
                 const active = gw.id === selectedGateway.id;
-                const gwTheme = getProviderTheme(gw.provider);
                 return (
                   <button
                     key={gw.id}
@@ -1058,25 +1065,15 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                         : 'bg-white border-[#cde0d1] hover:border-[#86efac]'
                     }`}
                   >
-                    {gw.provider === 'duitnow' ? (
-                      <img
-                        src={LOGOS.duitnowLogo}
-                        alt="DuitNow"
-                        className="w-8 h-8 rounded-lg object-cover border border-[#f9a8d4] bg-white shrink-0"
-                      />
-                    ) : gw.provider === 'tng' ? (
-                      <img
-                        src={LOGOS.tngLogo}
-                        alt="Touch 'n Go eWallet"
-                        className="w-8 h-8 rounded-lg object-cover border border-[#93c5fd] bg-white shrink-0"
-                      />
-                    ) : (
-                      <span
-                        className={`w-8 h-8 rounded-lg text-[10px] font-extrabold flex items-center justify-center shrink-0 border ${gwTheme.pillBg}`}
-                      >
-                        {gwTheme.shortTag}
-                      </span>
-                    )}
+                    <img
+                      src={resolveGatewayLogo(gw)}
+                      alt={gw.name}
+                      onError={(e) => {
+                        const fallback = resolveDefaultProviderLogo(gw.provider);
+                        if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                      }}
+                      className="w-8 h-8 rounded-lg object-contain border border-[#e2e8f0] bg-white p-0.5 shrink-0"
+                    />
                     <span className="text-[11px] font-extrabold text-[#132a1c] leading-tight line-clamp-2">
                       {gw.name}
                     </span>
@@ -1095,15 +1092,13 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={
-                  selectedGateway.provider === 'duitnow'
-                    ? LOGOS.duitnowLogo
-                    : selectedGateway.provider === 'tng'
-                    ? LOGOS.tngLogo
-                    : LOGOS.darkGreenGold
-                }
+                src={resolveGatewayLogo(selectedGateway)}
                 alt={selectedGateway.name}
-                className="w-10 h-10 rounded-xl border-2 border-white/80 bg-white object-cover shrink-0"
+                onError={(e) => {
+                  const fallback = resolveDefaultProviderLogo(selectedGateway.provider);
+                  if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                }}
+                className="w-10 h-10 rounded-xl border-2 border-white/80 bg-white object-contain p-0.5 shrink-0"
               />
               <div className="min-w-0">
                 <p className="text-[13px] font-extrabold leading-tight truncate">
@@ -1148,13 +1143,24 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
               </div>
             ) : (
               <>
-                {/* Clean Pink Malaysia National QR Card (Dynamic Auto-Amount EMVCo QR) */}
+                {/* Clean Pink Malaysia National QR Card (Dynamic Auto-Amount EMVCo QR + Admin Gateway Logo) */}
                 <div className="w-full max-w-[300px] rounded-3xl bg-gradient-to-b from-[#e11d48] to-[#db2777] p-3.5 shadow-md">
                   <div className="rgf-qr-safe bg-white rounded-2xl p-3 flex flex-col items-center">
                     <div className="w-full flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-[10.5px] font-extrabold text-[#0f172a] truncate">
-                        {selectedGateway.accountName}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <img
+                          src={resolveGatewayLogo(selectedGateway)}
+                          alt={selectedGateway.name}
+                          onError={(e) => {
+                            const fallback = resolveDefaultProviderLogo(selectedGateway.provider);
+                            if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                          }}
+                          className="w-6 h-6 rounded-md object-contain bg-white border border-[#f1f5f9] shrink-0"
+                        />
+                        <span className="text-[10.5px] font-extrabold text-[#0f172a] truncate">
+                          {selectedGateway.accountName}
+                        </span>
+                      </div>
                       <span className="px-2 py-0.5 rounded bg-[#dcfce7] text-[#15803d] text-[9.5px] font-black whitespace-nowrap shrink-0 tabular-nums">
                         RM {amount.toFixed(2)}
                       </span>
@@ -1178,6 +1184,11 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                   <p className="mt-0.5 text-center text-[11px] font-mono font-bold text-white/90">
                     ID: {selectedGateway.accountNumber} · RM {amount.toFixed(2)}
                   </p>
+                  {parsedQrInfo?.isDynamic && (
+                    <p className="mt-1 text-center text-[9.5px] font-extrabold text-[#fef08a] tracking-wide">
+                      AUTO-FILLED AMOUNT: RM {amount.toFixed(2)} ON SCAN
+                    </p>
+                  )}
                 </div>
 
                 {/* Live Hosted Gateway Button (Shown ONLY when real merchant HOSTED_CHECKOUT_URL is configured) */}

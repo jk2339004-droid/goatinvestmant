@@ -119,6 +119,7 @@ export interface PaymentGateway {
   bankName: string;
   duitnowPayload: string;
   qrImageSrc: string;
+  logoSrc?: string;
   preferDynamicAmountQr: boolean;
   enabled: boolean;
 }
@@ -443,6 +444,7 @@ export const DEFAULT_GATEWAYS: PaymentGateway[] = [
     bankName: 'DuitNow National QR (MY)',
     duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
     qrImageSrc: LOGOS.chowQrImg,
+    logoSrc: LOGOS.duitnowLogo,
     preferDynamicAmountQr: true,
     enabled: true,
   },
@@ -456,6 +458,7 @@ export const DEFAULT_GATEWAYS: PaymentGateway[] = [
     bankName: "Touch 'n Go eWallet",
     duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
     qrImageSrc: LOGOS.chowQrImg,
+    logoSrc: LOGOS.tngLogo,
     preferDynamicAmountQr: true,
     enabled: true,
   },
@@ -469,6 +472,7 @@ export const DEFAULT_GATEWAYS: PaymentGateway[] = [
     bankName: 'Maybank / DuitNow MY',
     duitnowPayload: CHOW_KONG_MING_REAL_QR_PAYLOAD,
     qrImageSrc: LOGOS.chowQrImg,
+    logoSrc: LOGOS.darkGreenGold,
     preferDynamicAmountQr: true,
     enabled: true,
   },

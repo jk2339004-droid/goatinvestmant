@@ -662,6 +662,7 @@ export default function App() {
   const [isProcessingTask, setIsProcessingTask] = useState<boolean>(false);
   const processingTimersRef = React.useRef<number[]>([]);
   const roundCreditedRef = React.useRef<boolean>(false);
+  const creditedOrderIdsRef = React.useRef<Set<string>>(new Set());
 
   // Wallet & Malaysia Payment Process screen state
   const [walletMode, setWalletMode] = useState<'recharge' | 'withdraw'>('recharge');
@@ -2239,6 +2240,7 @@ export default function App() {
   // ==================== SERVER-AUTHORITATIVE MERCHANT PAYMENT SYNC ====================
   const handleServerOrderPaid = (order: ServerMerchantOrder) => {
     if (order.status !== 'paid') return;
+    if (creditedOrderIdsRef.current.has(order.orderId)) return;
 
     const existingReq = requests.find(
       (r) => r.orderId === order.orderId && r.type === 'deposit'
@@ -2256,10 +2258,11 @@ export default function App() {
     const reqId = existingReq?.id || order.requestId || `REQ-${Date.now()}`;
 
     if (!alreadyCredited) {
+      creditedOrderIdsRef.current.add(order.orderId);
       let updatedBal: number | undefined;
       if (order.userId === userProfile.memberId && !activeUserDeleted) {
         updatedBal = Number((walletBalance + order.amount).toFixed(2));
-        setWalletBalance(updatedBal);
+        setWalletBalance((prev) => Number((prev + order.amount).toFixed(2)));
         setHasDeposited(true);
       } else {
         const target = managedUsers.find((u) => u.id === order.userId);
@@ -2294,7 +2297,32 @@ export default function App() {
             ...requests
           ];
 
-      setRequests(nextReqs);
+      setRequests((prev) => {
+        const found = prev.find(
+          (r) =>
+            (order.orderId && r.orderId === order.orderId && r.type === 'deposit') ||
+            r.id === reqId
+        );
+        if (found) {
+          return prev.map((r) =>
+            r.id === found.id ? { ...r, status: 'approved' as const } : r
+          );
+        }
+        return [
+          {
+            id: reqId,
+            orderId: order.orderId,
+            userId: order.userId,
+            type: 'deposit',
+            amount: order.amount,
+            method: order.gatewayName,
+            status: 'approved',
+            date: nowStamp,
+            reference: order.reference
+          },
+          ...prev
+        ];
+      });
       setTransactions((prev) => {
         const hasTx = prev.some((t) => t.id === reqId);
         if (hasTx) {
@@ -7528,7 +7556,26 @@ export default function App() {
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              {gw.provider === 'duitnow' ? (
+                              {gw.logoSrc ? (
+                                <div className="w-10 h-10 rounded-xl bg-white border border-[#cde0d1] border-b-2 overflow-hidden shrink-0 shadow-2xs flex items-center justify-center">
+                                  <img
+                                    src={gw.logoSrc}
+                                    alt={gw.name}
+                                    onError={(e) => {
+                                      const fallback =
+                                        gw.provider === 'duitnow'
+                                          ? LOGOS.duitnowLogo
+                                          : gw.provider === 'tng'
+                                          ? LOGOS.tngLogo
+                                          : LOGOS.darkGreenGold;
+                                      if (e.currentTarget.src !== fallback) {
+                                        e.currentTarget.src = fallback;
+                                      }
+                                    }}
+                                    className="w-full h-full object-contain p-0.5"
+                                  />
+                                </div>
+                              ) : gw.provider === 'duitnow' ? (
                                 <div className="w-10 h-10 rounded-xl bg-white border border-[#f9a8d4] border-b-2 overflow-hidden shrink-0 shadow-2xs">
                                   <img
                                     src={LOGOS.duitnowLogo}

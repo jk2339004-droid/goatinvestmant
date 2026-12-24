@@ -206,13 +206,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   const noCreditsLeft = effectiveSpinCredits <= 0;
   const cooldownLabel = formatCooldownTimer(remainingSpinMs);
 
-  // Tick every second while modal is open so the 24-hour cooldown countdown updates live
-  useEffect(() => {
-    if (!isOpen) return;
-    setNowTs(Date.now());
-    const timer = window.setInterval(() => setNowTs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isOpen]);
+  // Cooldown is permanently disabled (spins are granted strictly once per new paid plan upgrade).
 
   const completedCycleDays = useMemo(() => {
     if (checkInStreak <= 0) return 0;
