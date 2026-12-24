@@ -238,10 +238,14 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
     [spinMinWin]
   );
 
-  // Automatically open the VIP Bonus Spin Popup when Daily Try Luck + Job opens
+  // Only auto-open the Bonus Spin Popup when a paid member actually has an unspent upgrade spin ticket
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      setShowSpinPopup(true);
+      if (spinEnabled && isVipMember && effectiveSpinCredits > 0) {
+        setShowSpinPopup(true);
+      } else {
+        setShowSpinPopup(false);
+      }
       setSpinPopupWonAmount(
         lastLuckBonus !== null ? lastLuckBonus : null
       );
@@ -253,7 +257,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       setShowSpinPopup(false);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, spinMode, isSpinCoolingDown, lastLuckBonus]);
+  }, [isOpen, spinMode, isSpinCoolingDown, lastLuckBonus, spinEnabled, isVipMember, effectiveSpinCredits]);
 
   // Moderator application form state
   const enabledRanks = useMemo(

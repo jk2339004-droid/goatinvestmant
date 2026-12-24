@@ -149,7 +149,31 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 14;
+const TIER_ART_VERSION = 15;
+
+const FIXED_DEPOSIT_PRESETS = ['100', '150', '450', '1350', '4480', '13440', '32400', '65000', '130000'] as const;
+const FIXED_WITHDRAW_PRESETS = ['10', '20', '70', '200', '700', '2000', '7000', '15000', '30000'] as const;
+
+function snapToFixedPreset(
+  rawAmount: number | string | undefined,
+  presets: readonly string[],
+  fallback: string
+): string {
+  const num = Number(rawAmount);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const exact = presets.find((p) => Number(p) === num);
+  if (exact) return exact;
+  let closest = fallback;
+  let bestDiff = Infinity;
+  for (const p of presets) {
+    const diff = Math.abs(Number(p) - num);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      closest = p;
+    }
+  }
+  return closest;
+}
 
 function formatValidDate(ts: number): string {
   return new Date(ts).toLocaleDateString('en-GB', {
@@ -334,9 +358,13 @@ function loadInitialState(): PersistedAppState {
         )) ||
       (Array.isArray(parsed.transactions) &&
         parsed.transactions.some((tx) =>
-          /intern|open feed|free/i.test(String(tx?.method || ''))
+          /intern|open feed|free/i.test(String(tx?.method || '')) ||
+          (!hasPaidPlanSaved && tx?.type === 'Task Reward')
         )) ||
-      (!hasPaidPlanSaved && (parsed.feedingRoundsDone ?? 0) > 0);
+      (!hasPaidPlanSaved &&
+        ((parsed.feedingRoundsDone ?? 0) > 0 ||
+          (parsed.todayTaskIncome ?? 0) > 0 ||
+          (Array.isArray(parsed.workRecords) && parsed.workRecords.length > 0)));
     const resolvedFreeTaskUsed = Boolean(parsed.freeTaskUsed || hasLegacyFreeWork);
 
     // Automatic new-day reset ONLY for active PAID plan members (free task never resets daily)
@@ -431,8 +459,20 @@ function loadInitialState(): PersistedAppState {
           parsed.spinCredits >= 0
             ? Math.floor(parsed.spinCredits)
             : 0;
-        // Paid plan grants max 1 spin per new upgrade — clamp stale multi-credits from old daily mode only on migration
-        return needsArtRefresh ? Math.min(1, rawCredits) : rawCredits;
+        const claimedArr = Array.isArray(parsed.paidSpinPlanIdsClaimed)
+          ? parsed.paidSpinPlanIdsClaimed.filter((id): id is string => typeof id === 'string')
+          : inferredActivePlan
+          ? [inferredActivePlan.id]
+          : [];
+        const usedSpins =
+          typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
+            ? Math.floor(parsed.totalSpinsUsed)
+            : 0;
+        const maxUpgradeCredits = Math.max(0, claimedArr.length - usedSpins);
+        // Strictly disallow any stale/free/daily/referral spin credits on migration or normal load
+        return needsArtRefresh
+          ? Math.min(1, rawCredits, maxUpgradeCredits)
+          : Math.min(rawCredits, maxUpgradeCredits);
       })(),
       totalSpinsUsed:
         typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
@@ -663,6 +703,7 @@ export default function App() {
   const processingTimersRef = React.useRef<number[]>([]);
   const roundCreditedRef = React.useRef<boolean>(false);
   const creditedOrderIdsRef = React.useRef<Set<string>>(new Set());
+  const freeTaskLockedRef = React.useRef<boolean>(Boolean(initialState.freeTaskUsed));
 
   // Wallet & Malaysia Payment Process screen state
   const [walletMode, setWalletMode] = useState<'recharge' | 'withdraw'>('recharge');
@@ -1251,10 +1292,15 @@ export default function App() {
   const openDepositFlow = (presetAmount?: number) => {
     setActiveModal(null);
     setWalletMode('recharge');
+    const validDepositPresets = FIXED_DEPOSIT_PRESETS.filter(
+      (p) => Number(p) >= siteConfig.minDeposit
+    );
+    const pool = validDepositPresets.length > 0 ? validDepositPresets : FIXED_DEPOSIT_PRESETS;
+    const defaultPreset = pool.includes('150' as never) ? '150' : pool[0];
     if (presetAmount && presetAmount > 0) {
-      setAmountInput(String(presetAmount));
-    } else if (!amountInput || parseFloat(amountInput) < siteConfig.minDeposit) {
-      setAmountInput(String(Math.max(siteConfig.minDeposit, 150)));
+      setAmountInput(snapToFixedPreset(presetAmount, pool, defaultPreset));
+    } else if (!pool.includes(amountInput as never)) {
+      setAmountInput(defaultPreset);
     }
     navigateTo('deposit');
   };
@@ -1262,7 +1308,12 @@ export default function App() {
   const openWithdrawFlow = () => {
     setActiveModal(null);
     setWalletMode('withdraw');
-    setAmountInput(String(Math.max(siteConfig.minWithdraw, 20)));
+    const validWithdrawPresets = FIXED_WITHDRAW_PRESETS.filter(
+      (p) => Number(p) >= siteConfig.minWithdraw
+    );
+    const pool = validWithdrawPresets.length > 0 ? validWithdrawPresets : FIXED_WITHDRAW_PRESETS;
+    const defaultPreset = pool.includes('20' as never) ? '20' : pool[0];
+    setAmountInput(defaultPreset);
     const firstBound = userProfile.boundAccounts[0];
     if (firstBound) {
       setSelectedBoundAccId(firstBound.id);
@@ -1398,6 +1449,17 @@ export default function App() {
 
     clearProcessingTimers();
     roundCreditedRef.current = false;
+    // Lock free task IMMEDIATELY on start (prevents refresh/double-click loophole before animation ends)
+    if (!isPaidActivePlan) {
+      if (freeTaskLockedRef.current || freeTaskUsed || feedingRoundsDone >= 1) {
+        showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
+        navigateTo('ranch');
+        return;
+      }
+      freeTaskLockedRef.current = true;
+      setFreeTaskUsed(true);
+      setEarningsClaimedToday(true);
+    }
     setIsProcessingTask(true);
     setProcessingStep(1);
     setProcessingDone(false);
@@ -1492,6 +1554,12 @@ export default function App() {
 
     const effectiveCredit = getRanchTaskEffectiveReward(target);
     if (!isPaidActivePlan) {
+      if (freeTaskLockedRef.current || freeTaskUsed || feedingRoundsDone >= 1) {
+        showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
+        navigateTo('ranch');
+        return;
+      }
+      freeTaskLockedRef.current = true;
       setFreeTaskUsed(true);
       setEarningsClaimedToday(true);
       setFeedingRoundsDone(1);
@@ -1499,6 +1567,9 @@ export default function App() {
 
     setRanchTasks((prev) =>
       prev.map((t) => {
+        if (!isPaidActivePlan) {
+          return { ...t, status: 'completed', lockText: undefined };
+        }
         if (t.id === taskId) return { ...t, status: 'completed' };
         if (taskId === 't3' && t.id === 't4' && t.status === 'locked') {
           return { ...t, status: 'ready', lockText: undefined };
@@ -1556,11 +1627,16 @@ export default function App() {
       );
       return;
     }
-    setEarningsClaimedToday(true);
     if (!isPaidActivePlan) {
+      if (freeTaskLockedRef.current || freeTaskUsed || feedingRoundsDone >= 1) {
+        showToast('Your one-time free reward is already claimed! Upgrade to a paid plan for daily tasks.');
+        return;
+      }
+      freeTaskLockedRef.current = true;
       setFreeTaskUsed(true);
       setFeedingRoundsDone(1);
     }
+    setEarningsClaimedToday(true);
     setWalletBalance((prev) => Number((prev + remainingYield).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + remainingYield).toFixed(2)));
     setTodayTaskIncome(dailyReturnAmount);
@@ -2034,8 +2110,15 @@ export default function App() {
   const handleWalletSubmit = (overrideMode?: 'recharge' | 'withdraw') => {
     const activeMode = overrideMode || walletMode;
     const val = parseFloat(amountInput);
-    if (isNaN(val) || val <= 0) {
-      showToast('Please enter a valid RM amount.');
+    const allowedPresets =
+      activeMode === 'recharge' ? FIXED_DEPOSIT_PRESETS : FIXED_WITHDRAW_PRESETS;
+    const isExactPreset = allowedPresets.some((p) => Math.abs(Number(p) - val) < 0.001);
+    if (isNaN(val) || val <= 0 || !isExactPreset) {
+      showToast(
+        activeMode === 'recharge'
+          ? 'Custom amount disabled. Please select one of the fixed deposit amounts.'
+          : 'Custom amount disabled. Please select one of the fixed withdrawal amounts.'
+      );
       return;
     }
 
@@ -2722,9 +2805,16 @@ export default function App() {
       : null;
     const isPaidAssigned = Boolean(assignedPlan && assignedPlan.minAmount > 0);
     setHasDeposited(target.walletBalance > 0 || isPaidAssigned);
-    setSpinCredits(isPaidAssigned ? (target.spinCredits ?? 0) : 0);
+    const claimedSwitch = Array.isArray(target.paidSpinPlanIdsClaimed)
+      ? target.paidSpinPlanIdsClaimed
+      : isPaidAssigned && target.activePlanId
+      ? [target.activePlanId]
+      : [];
+    const maxSwitchCredits = Math.max(0, claimedSwitch.length - (target.totalSpinsUsed ?? 0));
+    setSpinCredits(isPaidAssigned ? Math.min(target.spinCredits ?? 0, maxSwitchCredits) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
-    setPaidSpinPlanIdsClaimed(Array.isArray(target.paidSpinPlanIdsClaimed) ? target.paidSpinPlanIdsClaimed : []);
+    setPaidSpinPlanIdsClaimed(claimedSwitch);
+    freeTaskLockedRef.current = Boolean(target.freeTaskUsed);
     setFreeTaskUsed(Boolean(target.freeTaskUsed));
     showToast(`Switched user preview to ${target.fullName} (${target.id}).`);
   };
@@ -2762,6 +2852,14 @@ export default function App() {
   };
 
   const handleAdminAdjustSpinCredits = (userId: string, mode: 'add1' | 'add3' | 'reset') => {
+    const targetUser = managedUsers.find((u) => u.id === userId);
+    const targetPlanId = userId === userProfile.memberId ? activePlanId : targetUser?.activePlanId;
+    const targetPlanObj = targetPlanId ? tiers.find((t) => t.id === targetPlanId) : null;
+    const isTargetPaid = Boolean(targetPlanObj && targetPlanObj.minAmount > 0);
+    if (mode !== 'reset' && !isTargetPaid) {
+      showToast('Blocked: Free users cannot receive spin tickets. Assign a paid plan first.');
+      return;
+    }
     if (userId === userProfile.memberId) {
       setSpinCredits((prev) => {
         const next = mode === 'reset' ? 0 : prev + (mode === 'add3' ? 3 : 1);
@@ -2779,7 +2877,7 @@ export default function App() {
     showToast(
       mode === 'reset'
         ? `Reset spin tickets to 0 for ${userId}.`
-        : `Granted +${mode === 'add3' ? 3 : 1} VIP spin ticket(s) to ${userId}.`
+        : `Granted +${mode === 'add3' ? 3 : 1} Paid-Plan spin ticket(s) to ${userId}.`
     );
   };
 
@@ -2800,6 +2898,7 @@ export default function App() {
     setSpinCredits(0);
     setTotalSpinsUsed(0);
     setPaidSpinPlanIdsClaimed([]);
+    freeTaskLockedRef.current = false;
     setFreeTaskUsed(false);
     setCheckInStreak(0);
     setRanchTasks(DEFAULT_RANCH_TASKS);
@@ -2807,15 +2906,17 @@ export default function App() {
   };
 
   const handleAdminResetDailyProgress = () => {
+    if (!isPaidActivePlan) {
+      showToast('Free plan tasks are strictly one-time only and cannot be reset daily.');
+      return;
+    }
     setFeedingRoundsDone(0);
     setEarningsClaimedToday(false);
-    setCheckedInToday(false);
-    setLastSpinAt(null);
     setTodayTaskIncome(0);
     setRanchTasks((prev) =>
       prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
     );
-    showToast('Reset daily feeding rounds, Working Hall tasks & spin cooldown.');
+    showToast('Reset daily tasks for active paid plan member (free trial & spins unaffected).');
   };
 
   const handleRedeemCashCode = (rawCode: string) => {
@@ -3372,9 +3473,16 @@ export default function App() {
       : null;
     const isPaidTargetMember = Boolean(targetPlanObj && targetPlanObj.minAmount > 0);
     setHasDeposited(target.walletBalance > 0 || isPaidTargetMember);
-    setSpinCredits(isPaidTargetMember ? (target.spinCredits ?? 0) : 0);
+    const claimedAuth = Array.isArray(target.paidSpinPlanIdsClaimed)
+      ? target.paidSpinPlanIdsClaimed
+      : isPaidTargetMember && target.activePlanId
+      ? [target.activePlanId]
+      : [];
+    const maxAuthCredits = Math.max(0, claimedAuth.length - (target.totalSpinsUsed ?? 0));
+    setSpinCredits(isPaidTargetMember ? Math.min(target.spinCredits ?? 0, maxAuthCredits) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
-    setPaidSpinPlanIdsClaimed(Array.isArray(target.paidSpinPlanIdsClaimed) ? target.paidSpinPlanIdsClaimed : []);
+    setPaidSpinPlanIdsClaimed(claimedAuth);
+    freeTaskLockedRef.current = Boolean(target.freeTaskUsed);
     setFreeTaskUsed(Boolean(target.freeTaskUsed));
     setIsAuthenticated(true);
     setScreen('home');
@@ -7185,8 +7293,8 @@ export default function App() {
           {(screen === 'deposit' || screen === 'withdraw') && (() => {
             const isWithdrawPage = screen === 'withdraw';
             const presets = isWithdrawPage
-              ? ['10', '20', '70', '200', '700', '2000', '7000', '15000', '30000']
-              : ['100', '150', '450', '1350', '4480', '13440', '32400', '65000', '130000'];
+              ? FIXED_WITHDRAW_PRESETS
+              : FIXED_DEPOSIT_PRESETS;
 
             const renderGoldCoins = () => (
               <svg viewBox="0 0 36 28" className="w-8 h-6 mx-auto shrink-0" aria-hidden="true">
@@ -7414,19 +7522,14 @@ export default function App() {
                           {isWithdrawPage ? 'Withdraw amount' : 'Deposit Amount'}
                         </label>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-lg bg-[#fef2f2] border border-[#fca5a5] text-[9.5px] font-black text-[#991b1b] uppercase inline-flex items-center gap-1">
+                          <Lock className="w-2.5 h-2.5" />
+                          Fixed Only
+                        </span>
                         <span className="text-[10.5px] font-bold text-[#5c7264] tabular-nums">
                           Min: RM {(isWithdrawPage ? siteConfig.minWithdraw : siteConfig.minDeposit).toFixed(2)}
                         </span>
-                        {isWithdrawPage && walletBalance >= siteConfig.minWithdraw && (
-                          <button
-                            type="button"
-                            onClick={() => setAmountInput(walletBalance.toFixed(2))}
-                            className="px-2 py-0.5 rounded-lg bg-[#dcfce7] hover:bg-[#bbf7d0] border border-[#86efac] text-[10px] font-extrabold text-[#14532d] transition"
-                          >
-                            {tr(lang, 'Max', 'Semua')}
-                          </button>
-                        )}
                       </div>
                     </div>
 
@@ -7443,23 +7546,33 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Editable / Preset Large Amount Box */}
-                    <div className="bg-white border-2 border-[#c7dfd0] border-b-[3px] focus-within:border-[#22c55e] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 shadow-2xs transition">
-                      <span className="text-sm font-extrabold text-[#14532d] bg-[#edf6ef] px-2.5 py-1 rounded-lg">
+                    {/* Locked Read-Only Preset Amount Display (Custom Typing Disabled) */}
+                    <div className="bg-[#f8fafc] border-2 border-[#c7dfd0] border-b-[3px] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-2xs select-none">
+                      <span className="text-sm font-extrabold text-[#14532d] bg-[#edf6ef] px-2.5 py-1 rounded-lg shrink-0">
                         RM
                       </span>
-                      <input
-                        type="number"
-                        min="1"
-                        step="0.01"
-                        value={amountInput}
-                        onChange={(e) => setAmountInput(e.target.value)}
-                        className={`w-full text-xl font-extrabold text-[#132a1c] bg-transparent outline-none tabular-nums text-center pr-8 ${
-                          isWithdrawPage ? 'text-[#15803d]' : ''
+                      <div
+                        className={`flex-1 text-xl font-extrabold tabular-nums text-center ${
+                          isWithdrawPage ? 'text-[#15803d]' : 'text-[#132a1c]'
                         }`}
-                        placeholder={isWithdrawPage ? 'Enter amount or pick below' : 'Enter amount'}
-                      />
+                      >
+                        {presets.includes(amountInput as never)
+                          ? Number(amountInput).toLocaleString('en-MY', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2
+                            })
+                          : '— Select Below —'}
+                      </div>
+                      <span
+                        className="w-7 h-7 rounded-lg bg-[#e2e8f0] text-[#475569] flex items-center justify-center shrink-0"
+                        title="Custom amount disabled — select a fixed preset below"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                      </span>
                     </div>
+                    <p className="text-[10.5px] font-bold text-[#4b6355] text-center -mt-1">
+                      Select a fixed {isWithdrawPage ? 'withdrawal' : 'deposit'} package amount below (custom input closed)
+                    </p>
 
                     {/* 3-Column Coin-Icon Preset Amount Grid matching uploaded UI */}
                     <div className="grid grid-cols-3 gap-2.5">
