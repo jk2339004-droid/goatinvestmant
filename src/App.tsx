@@ -459,20 +459,8 @@ function loadInitialState(): PersistedAppState {
           parsed.spinCredits >= 0
             ? Math.floor(parsed.spinCredits)
             : 0;
-        const claimedArr = Array.isArray(parsed.paidSpinPlanIdsClaimed)
-          ? parsed.paidSpinPlanIdsClaimed.filter((id): id is string => typeof id === 'string')
-          : inferredActivePlan
-          ? [inferredActivePlan.id]
-          : [];
-        const usedSpins =
-          typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
-            ? Math.floor(parsed.totalSpinsUsed)
-            : 0;
-        const maxUpgradeCredits = Math.max(0, claimedArr.length - usedSpins);
-        // Strictly disallow any stale/free/daily/referral spin credits on migration or normal load
-        return needsArtRefresh
-          ? Math.min(1, rawCredits, maxUpgradeCredits)
-          : Math.min(rawCredits, maxUpgradeCredits);
+        // Preserve Admin-managed spin tickets for paid members; free users always stay at 0
+        return rawCredits;
       })(),
       totalSpinsUsed:
         typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
@@ -2810,8 +2798,7 @@ export default function App() {
       : isPaidAssigned && target.activePlanId
       ? [target.activePlanId]
       : [];
-    const maxSwitchCredits = Math.max(0, claimedSwitch.length - (target.totalSpinsUsed ?? 0));
-    setSpinCredits(isPaidAssigned ? Math.min(target.spinCredits ?? 0, maxSwitchCredits) : 0);
+    setSpinCredits(isPaidAssigned ? Math.max(0, Math.floor(target.spinCredits ?? 0)) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     setPaidSpinPlanIdsClaimed(claimedSwitch);
     freeTaskLockedRef.current = Boolean(target.freeTaskUsed);
@@ -3478,8 +3465,7 @@ export default function App() {
       : isPaidTargetMember && target.activePlanId
       ? [target.activePlanId]
       : [];
-    const maxAuthCredits = Math.max(0, claimedAuth.length - (target.totalSpinsUsed ?? 0));
-    setSpinCredits(isPaidTargetMember ? Math.min(target.spinCredits ?? 0, maxAuthCredits) : 0);
+    setSpinCredits(isPaidTargetMember ? Math.max(0, Math.floor(target.spinCredits ?? 0)) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
     setPaidSpinPlanIdsClaimed(claimedAuth);
     freeTaskLockedRef.current = Boolean(target.freeTaskUsed);
