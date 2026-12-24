@@ -69,6 +69,14 @@ import { PaymentProcessPage } from './components/PaymentProcessPage';
 import { AuthScreen } from './components/AuthScreen';
 import { DailyLuckJobModal } from './components/DailyLuckJobModal';
 import { TeamReferralModal } from './components/TeamReferralModal';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
+import {
+  safePersistAppState,
+  safeStorageGetString,
+  safeStorageSetString,
+  safeStorageRemove
+} from './utils/safeRuntime';
+import { logoutMerchantAdmin } from './utils/merchantApi';
 import {
   ThemeModeId,
   RGF_THEME_MODES,
@@ -132,6 +140,7 @@ import {
 } from './types/rgf';
 
 const STORAGE_KEY = 'rgf_royal_goat_farm_state_v2';
+const ADMIN_UI_OPEN_KEY = 'rgf_admin_ui_open_v1';
 const SYNC_CHANNEL_NAME = 'rgf_live_support_sync';
 
 function isAdminDomainRoute(): boolean {
@@ -140,7 +149,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 13;
+const TIER_ART_VERSION = 14;
 
 function formatValidDate(ts: number): string {
   return new Date(ts).toLocaleDateString('en-GB', {
@@ -190,6 +199,8 @@ interface PersistedAppState {
   lastSpinAt?: number | null;
   spinCredits?: number;
   totalSpinsUsed?: number;
+  paidSpinPlanIdsClaimed?: string[];
+  freeTaskUsed?: boolean;
   lastTaskDate: string;
   userProfile: UserProfile;
   managedUsers: ManagedUser[];
@@ -228,6 +239,8 @@ function loadInitialState(): PersistedAppState {
     lastSpinAt: null,
     spinCredits: 0,
     totalSpinsUsed: 0,
+    paidSpinPlanIdsClaimed: [],
+    freeTaskUsed: false,
     lastTaskDate: todayKey,
     userProfile: DEFAULT_USER_PROFILE,
     managedUsers: DEFAULT_MANAGED_USERS,
@@ -255,7 +268,18 @@ function loadInitialState(): PersistedAppState {
     );
     const upgradedTiers = (
       needsArtRefresh ? [...DEFAULT_TIERS, ...customUserTiers] : rawTiers
-    ).filter((t) => !removedTierIds.has(t.id));
+    )
+      .filter((t) => !removedTierIds.has(t.id))
+      .map((t) =>
+        t.id === 'intern' || t.minAmount === 0
+          ? {
+              ...t,
+              maxRounds: 1,
+              subtitle: 'One-Time Free Trial • 1 Task Only',
+              bonus: 'RM 1.00 One-Time (Not Daily)'
+            }
+          : t
+      );
 
     const defaultTaskArtMap = new Map(DEFAULT_RANCH_TASKS.map((t) => [t.id, t.imgSrc]));
     const upgradedTasks = needsArtRefresh
@@ -280,6 +304,12 @@ function loadInitialState(): PersistedAppState {
     const mergedSiteConfig: SiteConfig = {
       ...DEFAULT_SITE_CONFIG,
       ...(parsed.siteConfig || {}),
+      // Strict locked policy: free, daily 24h, and referral spins stay permanently closed
+      dailyCheckInBonus: 0,
+      dailySpinVipOnly: true,
+      dailySpinMode: 'per_plan' as const,
+      dailySpinAllowDailyMode: false,
+      spinsPerPlanPurchase: 1,
       ...(needsArtRefresh
         ? {
             maintenanceMode: false,
@@ -287,18 +317,32 @@ function loadInitialState(): PersistedAppState {
             requireDepositApproval: DEFAULT_SITE_CONFIG.requireDepositApproval,
             paymentNoticeText: DEFAULT_SITE_CONFIG.paymentNoticeText,
             withdrawalInstructions: DEFAULT_SITE_CONFIG.withdrawalInstructions,
-            dailySpinEnabled: true,
-            dailySpinVipOnly: true,
-            dailySpinMode: 'per_plan' as const,
-            dailySpinAllowDailyMode: false,
-            spinsPerPlanPurchase: 1
+            dailySpinEnabled: true
           }
         : {})
     };
 
-    // Automatic new-day reset when calendar date advances
+    const inferredActivePlan =
+      parsed.activePlanId && !removedTierIds.has(parsed.activePlanId)
+        ? upgradedTiers.find((t) => t.id === parsed.activePlanId) || null
+        : null;
+    const hasPaidPlanSaved = Boolean(inferredActivePlan && inferredActivePlan.minAmount > 0);
+    const hasLegacyFreeWork =
+      (Array.isArray(parsed.workRecords) &&
+        parsed.workRecords.some((w) =>
+          /intern|open feed|free/i.test(String(w?.planName || ''))
+        )) ||
+      (Array.isArray(parsed.transactions) &&
+        parsed.transactions.some((tx) =>
+          /intern|open feed|free/i.test(String(tx?.method || ''))
+        )) ||
+      (!hasPaidPlanSaved && (parsed.feedingRoundsDone ?? 0) > 0);
+    const resolvedFreeTaskUsed = Boolean(parsed.freeTaskUsed || hasLegacyFreeWork);
+
+    // Automatic new-day reset ONLY for active PAID plan members (free task never resets daily)
     const isNewDay = Boolean(parsed.lastTaskDate && parsed.lastTaskDate !== todayKey);
-    const finalTasks = isNewDay
+    const shouldResetDailyTasks = isNewDay && hasPaidPlanSaved;
+    const finalTasks = shouldResetDailyTasks
       ? upgradedTasks.map((t) =>
           t.status === 'completed'
             ? { ...t, status: 'ready' as const }
@@ -373,38 +417,34 @@ function loadInitialState(): PersistedAppState {
         : [],
       workRecords: Array.isArray(parsed.workRecords) ? parsed.workRecords : [],
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
-      feedingRoundsDone: isNewDay ? 0 : (parsed.feedingRoundsDone ?? 0),
-      todayTaskIncome: isNewDay ? 0 : (parsed.todayTaskIncome ?? 0),
-      earningsClaimedToday: isNewDay ? false : Boolean(parsed.earningsClaimedToday),
-      checkedInToday: (() => {
-        const savedSpinAt =
-          typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null;
-        const cooldownMs =
-          Math.max(1, Number(mergedSiteConfig.dailySpinCooldownHours ?? 24) || 24) * 60 * 60 * 1000;
-        if (savedSpinAt !== null) {
-          return Date.now() - savedSpinAt < cooldownMs;
-        }
-        return isNewDay ? false : Boolean(parsed.checkedInToday);
-      })(),
+      feedingRoundsDone: shouldResetDailyTasks ? 0 : (parsed.feedingRoundsDone ?? 0),
+      todayTaskIncome: shouldResetDailyTasks ? 0 : (parsed.todayTaskIncome ?? 0),
+      earningsClaimedToday: shouldResetDailyTasks ? false : Boolean(parsed.earningsClaimedToday),
+      checkedInToday: true,
       lastSpinAt:
         typeof parsed.lastSpinAt === 'number' && parsed.lastSpinAt > 0 ? parsed.lastSpinAt : null,
       spinCredits: (() => {
-        const savedPlanId = parsed.activePlanId || null;
-        const savedPlan = savedPlanId
-          ? upgradedTiers.find((t) => t.id === savedPlanId) || null
-          : null;
-        const hasPaidPlanOnLoad = Boolean(savedPlan && savedPlan.minAmount > 0);
-        if (!hasPaidPlanOnLoad) return 0;
-        return typeof parsed.spinCredits === 'number' &&
+        if (!hasPaidPlanSaved) return 0;
+        const rawCredits =
+          typeof parsed.spinCredits === 'number' &&
           !isNaN(parsed.spinCredits) &&
           parsed.spinCredits >= 0
-          ? Math.floor(parsed.spinCredits)
-          : 0;
+            ? Math.floor(parsed.spinCredits)
+            : 0;
+        // Paid plan grants max 1 spin per new upgrade — clamp stale multi-credits from old daily mode only on migration
+        return needsArtRefresh ? Math.min(1, rawCredits) : rawCredits;
       })(),
       totalSpinsUsed:
         typeof parsed.totalSpinsUsed === 'number' && !isNaN(parsed.totalSpinsUsed) && parsed.totalSpinsUsed >= 0
           ? Math.floor(parsed.totalSpinsUsed)
           : 0,
+      paidSpinPlanIdsClaimed: (() => {
+        if (Array.isArray(parsed.paidSpinPlanIdsClaimed)) {
+          return parsed.paidSpinPlanIdsClaimed.filter((id): id is string => typeof id === 'string');
+        }
+        return hasPaidPlanSaved && inferredActivePlan ? [inferredActivePlan.id] : [];
+      })(),
+      freeTaskUsed: resolvedFreeTaskUsed,
       lastTaskDate: todayKey,
       userProfile: {
         ...DEFAULT_USER_PROFILE,
@@ -590,12 +630,20 @@ export default function App() {
   const [lastSpinAt, setLastSpinAt] = useState<number | null>(initialState.lastSpinAt ?? null);
   const [spinCredits, setSpinCredits] = useState<number>(initialState.spinCredits ?? 0);
   const [totalSpinsUsed, setTotalSpinsUsed] = useState<number>(initialState.totalSpinsUsed ?? 0);
+  const [paidSpinPlanIdsClaimed, setPaidSpinPlanIdsClaimed] = useState<string[]>(
+    initialState.paidSpinPlanIdsClaimed ?? []
+  );
+  const [freeTaskUsed, setFreeTaskUsed] = useState<boolean>(Boolean(initialState.freeTaskUsed));
   const [lastLuckBonus, setLastLuckBonus] = useState<number | null>(null);
   const [lastTaskDate, setLastTaskDate] = useState<string>(initialState.lastTaskDate);
 
-  // Admin Domain Portal & Email/Password Gate (/admin or #admin only)
-  const [adminOpen, setAdminOpen] = useState<boolean>(false);
-  const [showAdminLoginModal, setShowAdminLoginModal] = useState<boolean>(() => isAdminDomainRoute());
+  // Admin Domain Portal & Persistent Workspace State (/admin or #admin; never drops on refresh/error)
+  const [adminOpen, setAdminOpen] = useState<boolean>(
+    () => safeStorageGetString(ADMIN_UI_OPEN_KEY) === '1'
+  );
+  const [showAdminLoginModal, setShowAdminLoginModal] = useState<boolean>(
+    () => isAdminDomainRoute() && safeStorageGetString(ADMIN_UI_OPEN_KEY) !== '1'
+  );
   const [adminEmailInput, setAdminEmailInput] = useState<string>(initialState.siteConfig.adminEmail);
   const [adminPasscodeInput, setAdminPasscodeInput] = useState<string>('');
   const [showLoginPass, setShowLoginPass] = useState<boolean>(false);
@@ -734,6 +782,8 @@ export default function App() {
         lastSpinAt,
         spinCredits,
         totalSpinsUsed,
+        paidSpinPlanIdsClaimed,
+        freeTaskUsed,
         lastTaskDate,
         userProfile,
         managedUsers,
@@ -741,9 +791,9 @@ export default function App() {
         isAuthenticated,
         tierArtVersion: TIER_ART_VERSION
       };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      safePersistAppState(STORAGE_KEY, payload as unknown as Record<string, unknown>);
     } catch {
-      // ignore storage quota errors
+      // ignore unexpected serialization errors
     }
   }, [
     siteConfig,
@@ -773,6 +823,8 @@ export default function App() {
     lastSpinAt,
     spinCredits,
     totalSpinsUsed,
+    paidSpinPlanIdsClaimed,
+    freeTaskUsed,
     lastTaskDate,
     userProfile,
     managedUsers,
@@ -803,6 +855,8 @@ export default function App() {
             boundAccounts: userProfile.boundAccounts,
             spinCredits,
             totalSpinsUsed,
+            paidSpinPlanIdsClaimed,
+            freeTaskUsed,
             realName: userProfile.realName,
             realNameVerified: userProfile.realNameVerified
           },
@@ -826,6 +880,8 @@ export default function App() {
             userProfile.boundAccounts.map((b) => `${b.id}:${b.accountNumber}`).join('|') &&
           (u.spinCredits ?? 0) === spinCredits &&
           (u.totalSpinsUsed ?? 0) === totalSpinsUsed &&
+          Boolean(u.freeTaskUsed) === freeTaskUsed &&
+          (u.paidSpinPlanIdsClaimed || []).join('|') === paidSpinPlanIdsClaimed.join('|') &&
           u.realName === userProfile.realName &&
           Boolean(u.realNameVerified) === Boolean(userProfile.realNameVerified)
         ) {
@@ -846,6 +902,8 @@ export default function App() {
           boundAccounts: userProfile.boundAccounts,
           spinCredits,
           totalSpinsUsed,
+          paidSpinPlanIdsClaimed,
+          freeTaskUsed,
           realName: userProfile.realName,
           realNameVerified: userProfile.realNameVerified
         };
@@ -868,7 +926,9 @@ export default function App() {
     totalEarnings,
     activePlanId,
     spinCredits,
-    totalSpinsUsed
+    totalSpinsUsed,
+    paidSpinPlanIdsClaimed,
+    freeTaskUsed
   ]);
 
   // Cross-tab real-time sync for Live Support Chat & Admin actions
@@ -952,8 +1012,11 @@ export default function App() {
 
   useEffect(() => {
     const handleRouteCheck = () => {
-      if (isAdminDomainRoute()) {
+      if (isAdminDomainRoute() && safeStorageGetString(ADMIN_UI_OPEN_KEY) !== '1') {
         setShowAdminLoginModal(true);
+      } else if (isAdminDomainRoute() && safeStorageGetString(ADMIN_UI_OPEN_KEY) === '1') {
+        setAdminOpen(true);
+        setShowAdminLoginModal(false);
       }
     };
     window.addEventListener('hashchange', handleRouteCheck);
@@ -1140,11 +1203,18 @@ export default function App() {
   };
 
   const activePlan = tiers.find((t) => t.id === activePlanId) || null;
-  const canProcessPlanWork = !siteConfig.requirePlanForTasks || (hasDeposited && activePlan !== null);
-  const maxFeedingRounds = activePlan ? activePlan.maxRounds : siteConfig.requirePlanForTasks ? 0 : 5;
+  const isPaidActivePlan = Boolean(activePlan && activePlan.minAmount > 0);
+  const canProcessPlanWork = isPaidActivePlan
+    ? hasDeposited
+    : Boolean(activePlan && activePlan.minAmount === 0 && !freeTaskUsed);
+  const maxFeedingRounds = isPaidActivePlan
+    ? activePlan!.maxRounds
+    : activePlan && !freeTaskUsed
+    ? 1
+    : 0;
   const activeTaskReward = activePlan ? activePlan.taskReward : 1.0;
   const dailyReturnAmount = activePlan
-    ? Number((activePlan.maxRounds * activePlan.taskReward).toFixed(2))
+    ? Number((maxFeedingRounds * activePlan.taskReward).toFixed(2))
     : 0;
   const remainingPlanProfitToday = activePlan
     ? Math.max(0, Number((dailyReturnAmount - todayTaskIncome).toFixed(2)))
@@ -1259,23 +1329,17 @@ export default function App() {
   useEffect(() => {
     const checkDayRollover = () => {
       const todayKey = getTodayDateKey();
-      const cooldownMs =
-        Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24) * 60 * 60 * 1000;
-      const spinCooldownElapsed = lastSpinAt === null || Date.now() - lastSpinAt >= cooldownMs;
-      if (spinCooldownElapsed && checkedInToday && lastSpinAt !== null) {
-        setCheckedInToday(false);
-      }
       if (lastTaskDate !== todayKey) {
         setLastTaskDate(todayKey);
-        setFeedingRoundsDone(0);
-        setTodayTaskIncome(0);
-        setEarningsClaimedToday(false);
-        if (spinCooldownElapsed) {
-          setCheckedInToday(false);
+        // Only paid plan members get daily task resets; free task is one-time only
+        if (isPaidActivePlan) {
+          setFeedingRoundsDone(0);
+          setTodayTaskIncome(0);
+          setEarningsClaimedToday(false);
+          setRanchTasks((prev) =>
+            prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
+          );
         }
-        setRanchTasks((prev) =>
-          prev.map((t) => (t.status === 'completed' ? { ...t, status: 'ready' } : t))
-        );
       }
     };
     window.addEventListener('focus', checkDayRollover);
@@ -1285,7 +1349,7 @@ export default function App() {
       window.clearInterval(interval);
       processingTimersRef.current.forEach((id) => window.clearTimeout(id));
     };
-  }, [lastTaskDate, lastSpinAt, checkedInToday, siteConfig.dailySpinCooldownHours]);
+  }, [lastTaskDate, isPaidActivePlan]);
 
   // Trigger Order Processing / Feeding Task flow (Strictly Plan, Deposit & Single-Flight Gated)
   const handleStartFeedingWork = () => {
@@ -1295,9 +1359,12 @@ export default function App() {
     }
 
     if (!canProcessPlanWork) {
-      if (!hasDeposited) {
-        showToast('Deposit required first! Make a deposit to unlock plans & feeding bonuses.');
-        openDepositFlow(siteConfig.minDeposit);
+      if (!isPaidActivePlan && freeTaskUsed) {
+        showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
+        navigateTo('ranch');
+      } else if (!hasDeposited) {
+        showToast('Deposit or paid plan required! Select a plan on Ranch to start tasks.');
+        navigateTo('ranch');
       } else {
         showToast('Active goat plan required! Activate a plan on Ranch first.');
         navigateTo('ranch');
@@ -1306,7 +1373,11 @@ export default function App() {
     }
 
     if (maxFeedingRounds <= 0 || feedingRoundsDone >= maxFeedingRounds) {
-      showToast(`All ${maxFeedingRounds} daily goat tasks for your plan are completed today!`);
+      showToast(
+        isPaidActivePlan
+          ? `All ${maxFeedingRounds} daily goat tasks for your plan are completed today!`
+          : 'Your one-time free task is already completed! Upgrade to a paid plan (R1–R3) for daily tasks.'
+      );
       return;
     }
 
@@ -1354,6 +1425,10 @@ export default function App() {
       const stamp = `${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
       setFeedingRoundsDone((prev) => Math.min(allowedMax, prev + 1));
+      if (!isPaidActivePlan) {
+        setFreeTaskUsed(true);
+        setEarningsClaimedToday(true);
+      }
       if (safeCredit > 0) {
         setWalletBalance((prev) => Number((prev + safeCredit).toFixed(2)));
         setTotalEarnings((prev) => Number((prev + safeCredit).toFixed(2)));
@@ -1398,9 +1473,12 @@ export default function App() {
   // Start specific Ranch Task in Working Hall (Shares exact daily plan profit budget — zero extra over-profit)
   const handleRunRanchTask = (taskId: string) => {
     if (!canProcessPlanWork) {
-      if (!hasDeposited) {
-        showToast('Deposit first to unlock Working Hall tasks!');
-        openDepositFlow(siteConfig.minDeposit);
+      if (!isPaidActivePlan && freeTaskUsed) {
+        showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
+        navigateTo('ranch');
+      } else if (!hasDeposited) {
+        showToast('Activate a plan on Ranch before running Working Hall tasks!');
+        navigateTo('ranch');
       } else {
         showToast('Activate an investment plan on Ranch before running Working Hall tasks!');
         navigateTo('ranch');
@@ -1412,6 +1490,11 @@ export default function App() {
     if (!target || target.status !== 'ready') return;
 
     const effectiveCredit = getRanchTaskEffectiveReward(target);
+    if (!isPaidActivePlan) {
+      setFreeTaskUsed(true);
+      setEarningsClaimedToday(true);
+      setFeedingRoundsDone(1);
+    }
 
     setRanchTasks((prev) =>
       prev.map((t) => {
@@ -1453,9 +1536,9 @@ export default function App() {
 
   const handleClaimTodayRanchEarnings = () => {
     if (!canProcessPlanWork || !activePlan) {
-      if (!hasDeposited) {
-        showToast('Deposit required first before claiming daily goat farm yield!');
-        openDepositFlow(siteConfig.minDeposit);
+      if (!isPaidActivePlan && freeTaskUsed) {
+        showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily yield.');
+        navigateTo('ranch');
       } else {
         showToast('Please activate a goat plan on Ranch first!');
         navigateTo('ranch');
@@ -1466,11 +1549,17 @@ export default function App() {
     if (earningsClaimedToday || remainingYield <= 0) {
       setEarningsClaimedToday(true);
       showToast(
-        `Today's exact plan profit (RM ${dailyReturnAmount.toFixed(2)}) is already fully credited!`
+        isPaidActivePlan
+          ? `Today's exact plan profit (RM ${dailyReturnAmount.toFixed(2)}) is already fully credited!`
+          : 'Your one-time free reward is already claimed! Upgrade to a paid plan for daily tasks.'
       );
       return;
     }
     setEarningsClaimedToday(true);
+    if (!isPaidActivePlan) {
+      setFreeTaskUsed(true);
+      setFeedingRoundsDone(1);
+    }
     setWalletBalance((prev) => Number((prev + remainingYield).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + remainingYield).toFixed(2)));
     setTodayTaskIncome(dailyReturnAmount);
@@ -1492,45 +1581,26 @@ export default function App() {
 
   const handleDailyCheckIn = (prizeAmount?: number) => {
     if (siteConfig.dailySpinEnabled === false) {
-      showToast('VIP Bonus Spin is currently paused by Admin.');
+      showToast('Paid-Plan Bonus Spin is currently paused by Admin.');
       return;
     }
-    const allowDailyMode = siteConfig.dailySpinAllowDailyMode === true;
-    const spinMode =
-      siteConfig.dailySpinMode === 'daily_vip' && allowDailyMode ? 'daily_vip' : 'per_plan';
+    // Strictly closed: NO free spin, NO daily 24h spin, NO referral spin
     const isPaidPlanMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
-    if (siteConfig.dailySpinMode === 'daily_vip' && !allowDailyMode) {
-      showToast('Daily Spin is currently closed by Admin. Only Paid Plan Spin (1 per plan) is active.');
-      return;
-    }
     if (!isPaidPlanMember) {
       showToast(
-        'Deposit & Paid Plan Required! Buy a paid plan (R1–R3) to unlock 1 Bonus Spin. Free plan cannot spin.'
+        'Free, daily, and referral spins are closed. Buy a paid plan (R1–R3) to unlock 1 Bonus Spin.'
+      );
+      return;
+    }
+
+    if (spinCredits <= 0) {
+      showToast(
+        'No spin ticket left! Upgrade to the next paid plan to unlock 1 new Bonus Spin (not daily).'
       );
       return;
     }
 
     const now = Date.now();
-    const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
-    const cooldownMs = cooldownHours * 60 * 60 * 1000;
-
-    if (spinMode === 'per_plan') {
-      if (spinCredits <= 0) {
-        showToast(
-          'No spin ticket left! Buy another paid plan to unlock 1 new VIP Bonus Spin.'
-        );
-        return;
-      }
-    } else if (lastSpinAt !== null && now - lastSpinAt < cooldownMs) {
-      const remSec = Math.ceil((lastSpinAt + cooldownMs - now) / 1000);
-      const hrs = Math.floor(remSec / 3600);
-      const mins = Math.floor((remSec % 3600) / 60);
-      showToast(
-        `Next VIP Bonus Spin available in ${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m (once every ${cooldownHours}h).`
-      );
-      return;
-    }
-
     const realPrizes =
       Array.isArray(siteConfig.dailySpinRealPrizes) &&
       siteConfig.dailySpinRealPrizes.length > 0 &&
@@ -1551,9 +1621,7 @@ export default function App() {
     setCheckedInToday(true);
     setCheckInStreak((s) => s + 1);
     setTotalSpinsUsed((c) => c + 1);
-    if (spinMode === 'per_plan') {
-      setSpinCredits((c) => Math.max(0, c - 1));
-    }
+    setSpinCredits((c) => Math.max(0, c - 1));
     setLastLuckBonus(bonus);
     setWalletBalance((prev) => Number((prev + bonus).toFixed(2)));
     setTotalEarnings((prev) => Number((prev + bonus).toFixed(2)));
@@ -1562,19 +1630,14 @@ export default function App() {
         id: String(now),
         type: 'Task Reward',
         amount: bonus,
-        method:
-          spinMode === 'per_plan'
-            ? `VIP Plan Bonus Spin #${spinNumber}`
-            : `VIP Daily Spin · #${spinNumber}`,
+        method: `Paid Plan Upgrade Spin #${spinNumber}`,
         date: 'Just now',
         status: 'Approved'
       },
       ...prev
     ]);
     showToast(
-      spinMode === 'per_plan'
-        ? `VIP Spin Won RM ${bonus.toFixed(2)}! Remaining spins: ${Math.max(0, spinCredits - 1)}.`
-        : `VIP Spin Won RM ${bonus.toFixed(2)}! Next spin in ${cooldownHours}h.`
+      `Spin Won RM ${bonus.toFixed(2)}! Remaining tickets: ${Math.max(0, spinCredits - 1)}. Upgrade to the next paid plan for another spin.`
     );
   };
 
@@ -1596,13 +1659,23 @@ export default function App() {
       showToast(`${tier.name} is currently locked for future release. Admin can unlock it anytime.`);
       return;
     }
+    const oldPlan = activePlanId ? tiers.find((t) => t.id === activePlanId) || null : null;
+    if (tier.minAmount === 0) {
+      if (freeTaskUsed) {
+        showToast('Free Intern plan is one-time only and already used! Please upgrade to a paid plan (R1–R3).');
+        return;
+      }
+      if (oldPlan && oldPlan.minAmount > 0) {
+        showToast('Paid members cannot downgrade to the free one-time trial plan.');
+        return;
+      }
+    }
     if (walletBalance < tier.minAmount) {
       setSelectedTierId(tier.id);
       setActiveModal('planDetails');
       return;
     }
 
-    const oldPlan = activePlanId ? tiers.find((t) => t.id === activePlanId) || null : null;
     const isSwitchingPlan = Boolean(oldPlan && oldPlan.id !== tier.id);
     const oldDailyCap = oldPlan ? Number((oldPlan.maxRounds * oldPlan.taskReward).toFixed(2)) : 0;
     const oldUnclaimedProfit =
@@ -1647,12 +1720,17 @@ export default function App() {
     setTodayTaskIncome(0);
     setEarningsClaimedToday(false);
 
+    // Strictly 1 spin ticket per NEW paid plan upgrade (never daily, never free, never re-buying same plan)
+    const alreadyClaimedForTier = paidSpinPlanIdsClaimed.includes(tier.id);
     const spinsAwarded =
-      tier.minAmount > 0 && siteConfig.dailySpinEnabled !== false
-        ? Math.max(0, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 0))
+      tier.minAmount > 0 && siteConfig.dailySpinEnabled !== false && !alreadyClaimedForTier
+        ? 1
         : 0;
     if (spinsAwarded > 0) {
       setSpinCredits((prev) => prev + spinsAwarded);
+      setPaidSpinPlanIdsClaimed((prev) =>
+        prev.includes(tier.id) ? prev : [...prev, tier.id]
+      );
     }
 
     const newTxList: WalletTransaction[] = [
@@ -2289,7 +2367,7 @@ export default function App() {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
 
-    if (req.type === 'deposit' && req.orderId && merchantAdminToken) {
+    if (req.type === 'deposit' && req.orderId) {
       void approveAdminServerOrder(merchantAdminToken, req.orderId);
     }
 
@@ -2345,7 +2423,7 @@ export default function App() {
     const req = requests.find((r) => r.id === reqId);
     if (!req || req.status !== 'pending') return;
 
-    if (req.type === 'deposit' && req.orderId && merchantAdminToken) {
+    if (req.type === 'deposit' && req.orderId) {
       void rejectAdminServerOrder(merchantAdminToken, req.orderId);
     }
 
@@ -2618,6 +2696,8 @@ export default function App() {
     setHasDeposited(target.walletBalance > 0 || isPaidAssigned);
     setSpinCredits(isPaidAssigned ? (target.spinCredits ?? 0) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
+    setPaidSpinPlanIdsClaimed(Array.isArray(target.paidSpinPlanIdsClaimed) ? target.paidSpinPlanIdsClaimed : []);
+    setFreeTaskUsed(Boolean(target.freeTaskUsed));
     showToast(`Switched user preview to ${target.fullName} (${target.id}).`);
   };
 
@@ -2633,17 +2713,19 @@ export default function App() {
       if (target && isPaidTarget && livestockValue === 0) {
         setLivestockValue(target.minAmount);
       }
+      const alreadyClaimed = paidSpinPlanIdsClaimed.includes(planId);
       const bonusSpins =
-        isPaidTarget && siteConfig.dailySpinEnabled !== false
-          ? Math.max(0, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 0))
+        isPaidTarget && siteConfig.dailySpinEnabled !== false && !alreadyClaimed
+          ? 1
           : 0;
       if (bonusSpins > 0) {
         setSpinCredits((prev) => prev + bonusSpins);
+        setPaidSpinPlanIdsClaimed((prev) => (prev.includes(planId) ? prev : [...prev, planId]));
       } else if (!isPaidTarget) {
         setSpinCredits(0);
       }
       showToast(
-        `Assigned ${target?.name || 'plan'} (${target?.maxRounds || 0} tasks/day) to user${bonusSpins > 0 ? ` +${bonusSpins} VIP spin!` : '.'}`
+        `Assigned ${target?.name || 'plan'} (${target?.maxRounds || 0} task${(target?.maxRounds || 0) === 1 ? '' : 's'}) to user${bonusSpins > 0 ? ` +${bonusSpins} Paid Plan spin!` : '.'}`
       );
     } else {
       setSpinCredits(0);
@@ -2689,6 +2771,8 @@ export default function App() {
     setLastSpinAt(null);
     setSpinCredits(0);
     setTotalSpinsUsed(0);
+    setPaidSpinPlanIdsClaimed([]);
+    setFreeTaskUsed(false);
     setCheckInStreak(0);
     setRanchTasks(DEFAULT_RANCH_TASKS);
     showToast('User account reset to RM 0.00 (No Deposit / Locked).');
@@ -3222,6 +3306,7 @@ export default function App() {
     const passMatches = adminPasscodeInput.trim() === siteConfig.adminPasscode;
 
     if (emailMatches && passMatches) {
+      safeStorageSetString(ADMIN_UI_OPEN_KEY, '1');
       setAdminOpen(true);
       setShowAdminLoginModal(false);
       setAdminEmailInput(siteConfig.adminEmail);
@@ -3261,6 +3346,8 @@ export default function App() {
     setHasDeposited(target.walletBalance > 0 || isPaidTargetMember);
     setSpinCredits(isPaidTargetMember ? (target.spinCredits ?? 0) : 0);
     setTotalSpinsUsed(target.totalSpinsUsed ?? 0);
+    setPaidSpinPlanIdsClaimed(Array.isArray(target.paidSpinPlanIdsClaimed) ? target.paidSpinPlanIdsClaimed : []);
+    setFreeTaskUsed(Boolean(target.freeTaskUsed));
     setIsAuthenticated(true);
     setScreen('home');
   };
@@ -3351,7 +3438,9 @@ export default function App() {
       fundPassword: payload.fundPassword.trim(),
       avatarLogo: payload.avatarLogo || LOGOS.darkGreenGold,
       referralCode: payload.referralCode.trim(),
-      boundAccounts: []
+      boundAccounts: [],
+      paidSpinPlanIdsClaimed: [],
+      freeTaskUsed: false
     };
 
     setManagedUsers((prev) => [newUser, ...prev]);
@@ -3489,6 +3578,16 @@ export default function App() {
             <p className="text-xs font-semibold leading-snug">{toast}</p>
           </div>
         )}
+        <AppErrorBoundary
+          scope="Admin Control Center"
+          onExitScope={() => {
+            safeStorageRemove(ADMIN_UI_OPEN_KEY);
+            void logoutMerchantAdmin(merchantAdminToken);
+            setMerchantAdminToken(null);
+            setAdminOpen(false);
+            exitAdminUrl();
+          }}
+        >
         <AdminPanel
           siteConfig={siteConfig}
           setSiteConfig={setSiteConfig}
@@ -3545,11 +3644,15 @@ export default function App() {
           setMerchantAdminToken={setMerchantAdminToken}
           onServerOrderSynced={handleServerOrderSynced}
           onClose={() => {
+            safeStorageRemove(ADMIN_UI_OPEN_KEY);
+            void logoutMerchantAdmin(merchantAdminToken);
+            setMerchantAdminToken(null);
             setAdminOpen(false);
             exitAdminUrl();
           }}
           showToast={showToast}
         />
+        </AppErrorBoundary>
       </>
     );
   }
@@ -4431,7 +4534,11 @@ export default function App() {
                       {!canProcessPlanWork ? (
                         <>
                           <ArrowRight className="w-4 h-4 relative" />
-                          <span className="relative">Select a Ranch Plan to Start Daily Tasks</span>
+                          <span className="relative">
+                            {!isPaidActivePlan && freeTaskUsed
+                              ? 'Free Task Used (1× Only) · Upgrade Plan'
+                              : 'Select a Ranch Plan to Start Tasks'}
+                          </span>
                         </>
                       ) : feedingRoundsDone >= maxFeedingRounds ? (
                         <>
@@ -4742,9 +4849,9 @@ export default function App() {
                         progressPct={stagePct}
                       />
 
-                      {/* Vertical 4-Step Progress Timeline with Matching Live Animated Goat Scenes */}
+                      {/* Vertical 4-Step Progress Timeline with Matching Live Motion Video & RGF Logo Frames */}
                       <div className="relative space-y-3">
-                        <div className="absolute left-[38px] top-8 bottom-8 w-[3px] rounded-full bg-gradient-to-b from-[#22c55e]/40 via-[#38bdf8]/40 to-[#eab308]/50" />
+                        <div className="absolute left-[40px] top-8 bottom-8 w-[3px] rounded-full bg-gradient-to-b from-[#4ade80]/60 via-[#38bdf8]/60 to-[#fbbf24]/70" />
 
                         {taskSteps.map((item) => {
                           const completed = processingDone || processingStep > item.step;
@@ -4752,12 +4859,12 @@ export default function App() {
                           return (
                             <div
                               key={item.step}
-                              className={`relative flex items-center justify-between gap-3 rounded-2xl p-2 border-2 transition-all duration-300 ${
+                              className={`relative flex items-center justify-between gap-3 rounded-2xl p-2 border border-b-[3.5px] transition-all duration-300 ${
                                 active
-                                  ? `${item.activeBg} ${item.activeBorder} shadow-md scale-[1.015] ring-2 ${item.ringColor}`
+                                  ? `${item.activeBg} ${item.activeBorder} border-b-[#16a34a] shadow-md scale-[1.015] ring-2 ${item.ringColor}`
                                   : completed
-                                  ? 'bg-white border-[#bbf7d0] shadow-xs'
-                                  : 'bg-white/75 border-[#e2ece5]'
+                                  ? 'bg-gradient-to-r from-white via-[#f0fdf4]/70 to-[#dcfce7]/55 border-[#86efac] border-b-[#22c55e] shadow-2xs'
+                                  : 'bg-white/85 border-[#e2ece5] border-b-[#cbd5e1]'
                               }`}
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -5164,7 +5271,9 @@ export default function App() {
                                 <span>Locked</span>
                               </>
                             ) : tier.minAmount === 0 ? (
-                              tr(lang, '1 Day Only', '1 Hari Sahaja')
+                              freeTaskUsed
+                                ? tr(lang, 'Used (1× Only)', 'Sudah Guna (1×)')
+                                : tr(lang, 'One-Time Only', 'Sekali Sahaja')
                             ) : (
                               tr(lang, `${getPlanValidityDays(tier)} Days`, `Sah ${getPlanValidityDays(tier)} Hari`)
                             )}
@@ -5300,7 +5409,9 @@ export default function App() {
                                 ) : canAfford ? (
                                   t.buyActivate
                                 ) : tier.minAmount === 0 ? (
-                                  `${tr(lang, 'Start', 'Mula')} ${tier.durationDays}d ${tr(lang, 'Free', 'Percuma')} →`
+                                  freeTaskUsed
+                                    ? tr(lang, 'One-Time Used ✓', 'Telah Diguna ✓')
+                                    : tr(lang, '1-Time Free Task →', 'Tugas Percuma 1× →')
                                 ) : (
                                   t.planDetails
                                 )}
@@ -8328,7 +8439,9 @@ export default function App() {
                     <span className="text-[#5c7264]">{tr(lang, 'Plan Validity', 'Tempoh Sah Pelan')}</span>
                     <strong className={isIntern ? 'text-[#b45309]' : 'text-[#15803d]'}>
                       {isIntern
-                        ? tr(lang, '1 Day Only (Free Trial)', '1 Hari Sahaja (Percuma)')
+                        ? freeTaskUsed
+                          ? tr(lang, 'One-Time Only (Already Used)', 'Sekali Sahaja (Sudah Diguna)')
+                          : tr(lang, 'One-Time Only (Not Daily)', 'Sekali Sahaja (Bukan Harian)')
                         : tr(lang, `${getPlanValidityDays(selectedTier)} Days (1 Year)`, `${getPlanValidityDays(selectedTier)} Hari (1 Tahun)`)}
                     </strong>
                   </div>
@@ -8433,10 +8546,17 @@ export default function App() {
                 ) : (
                   <button
                     onClick={handleConfirmInvestment}
-                    className="w-full bg-[#16a34a] hover:bg-[#15803d] text-white font-extrabold text-xs py-3 rounded-xl shadow-sm transition"
+                    disabled={isIntern && freeTaskUsed}
+                    className={`w-full font-extrabold text-xs py-3 rounded-xl shadow-sm transition ${
+                      isIntern && freeTaskUsed
+                        ? 'bg-[#dce6de] text-[#4b6355] cursor-not-allowed'
+                        : 'bg-[#16a34a] hover:bg-[#15803d] text-white'
+                    }`}
                   >
                     {isIntern
-                      ? 'Activate Free Intern Plan (5 Tasks/Day)'
+                      ? freeTaskUsed
+                        ? 'Free One-Time Task Already Used (Upgrade Plan)'
+                        : 'Activate 1-Time Free Intern Task (Not Daily)'
                       : activePlan && activePlan.minAmount > 0 && activePlan.id !== selectedTier.id
                       ? `Close Old Plan & Activate Now (RM ${selectedTier.minAmount.toLocaleString()})`
                       : `Buy & Activate Now (RM ${selectedTier.minAmount.toLocaleString()})`}

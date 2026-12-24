@@ -768,10 +768,10 @@ export const AdminAnalyticsDashboard: React.FC<AdminAnalyticsDashboardProps> = (
               </p>
             </div>
             <div className="rounded-xl bg-[#f7f9f5] border border-[#dce6de] p-2.5">
-              <p className="text-[#5c7264] font-semibold">Daily Spin Mode</p>
+              <p className="text-[#5c7264] font-semibold">Spin Rule Mode</p>
               <p className="font-extrabold text-[#132a1c] mt-0.5">
                 {siteConfig.dailySpinEnabled
-                  ? `${siteConfig.dailySpinVipOnly ? 'VIP Only' : 'All'} · RM ${siteConfig.dailySpinMinWin ?? 2}-${siteConfig.dailySpinMaxWin ?? 5}`
+                  ? `Paid Upgrade Only (1×) · No Daily/Free/Ref`
                   : 'Disabled'}
               </p>
             </div>

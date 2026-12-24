@@ -18,6 +18,7 @@ import {
   rejectAdminServerOrder,
   ServerMerchantOrder
 } from '../utils/merchantApi';
+import { safeFormatMoney } from '../utils/safeRuntime';
 
 interface MerchantServerCardProps {
   merchantAdminToken: string | null;
@@ -49,12 +50,14 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [actingOrderId, setActingOrderId] = useState<string | null>(null);
 
+  const isAuthed = Boolean(merchantAdminToken || status?.authenticated);
+
   const loadStatusAndOrders = useCallback(
     async (tok: string | null) => {
       setRefreshing(true);
       const st = await fetchMerchantAdminStatus(tok);
       setStatus(st);
-      if (st?.authenticated && tok) {
+      if (st?.authenticated) {
         const res = await fetchAdminServerOrders(tok);
         if (res.ok && Array.isArray(res.orders)) {
           setOrders(res.orders);
@@ -72,12 +75,12 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
   }, [merchantAdminToken, loadStatusAndOrders]);
 
   useEffect(() => {
-    if (!merchantAdminToken) return;
+    if (!isAuthed) return;
     const id = window.setInterval(() => {
       void loadStatusAndOrders(merchantAdminToken);
     }, 10000);
     return () => window.clearInterval(id);
-  }, [merchantAdminToken, loadStatusAndOrders]);
+  }, [isAuthed, merchantAdminToken, loadStatusAndOrders]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,7 +113,7 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
   };
 
   const handleApprove = async (orderId: string) => {
-    if (!merchantAdminToken) return;
+    if (!isAuthed) return;
     setActingOrderId(orderId);
     try {
       const res = await approveAdminServerOrder(merchantAdminToken, orderId);
@@ -129,7 +132,7 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
   };
 
   const handleReject = async (orderId: string) => {
-    if (!merchantAdminToken) return;
+    if (!isAuthed) return;
     setActingOrderId(orderId);
     try {
       const res = await rejectAdminServerOrder(merchantAdminToken, orderId);
@@ -185,7 +188,7 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
             <Webhook className="w-3 h-3" />
             <span>{status?.webhookConfigured ? 'Webhook Ready' : 'Webhook Key Unset'}</span>
           </span>
-          {merchantAdminToken && (
+          {isAuthed && (
             <button
               type="button"
               disabled={refreshing}
@@ -199,8 +202,8 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
         </div>
       </div>
 
-      {/* Inline Setup / Unlock Form when Admin Bearer session isn't active */}
-      {!merchantAdminToken ? (
+      {/* Inline Setup / Unlock Form when Admin session isn't active */}
+      {!isAuthed ? (
         <form onSubmit={handleAuthSubmit} className="bg-[#f7f9f5] border border-[#dce6de] rounded-xl p-3 space-y-2.5">
           <div className="flex items-start gap-2 text-xs text-[#3f5949]">
             <Lock className="w-4 h-4 text-[#15803d] shrink-0 mt-0.5" />
@@ -279,7 +282,7 @@ export const MerchantServerCard: React.FC<MerchantServerCardProps> = ({
                         )}
                       </div>
                       <p className="text-[11px] text-[#4b6355] tabular-nums">
-                        <strong>RM {order.amount.toFixed(2)}</strong> · {order.userId} · {order.gatewayName}
+                        <strong>RM {safeFormatMoney(order.amount)}</strong> · {order.userId} · {order.gatewayName}
                       </p>
                       <p className="text-[10.5px] font-mono text-[#5c7264] truncate">
                         Ref: {order.reference}

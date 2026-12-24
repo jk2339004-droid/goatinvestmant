@@ -355,6 +355,8 @@ export interface ManagedUser {
   managementRole?: string | null;
   spinCredits?: number;
   totalSpinsUsed?: number;
+  paidSpinPlanIdsClaimed?: string[];
+  freeTaskUsed?: boolean;
   realName?: string;
   realNameVerified?: boolean;
 }
@@ -510,7 +512,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   allowWithdrawals: true,
   minDeposit: 100,
   minWithdraw: 10,
-  dailyCheckInBonus: 2.5,
+  dailyCheckInBonus: 0,
   supportHotline: '+60 11-2849 5520 (24/7)',
   supportChannel: '@RoyalGoatFarmRGF · support@royalgoatfarm.com',
   referralCode: 'RGF-GOAT-5647',
@@ -562,14 +564,14 @@ export const DEFAULT_TIERS: InvestmentTier[] = [
     levelCode: 'Intern',
     category: 'dairy',
     name: 'Intern · Starter Goat Care',
-    subtitle: 'Free 1-Day Trial • 5 Daily Tasks',
+    subtitle: 'One-Time Free Trial • 1 Task Only',
     dailyRate: 0,
     minAmount: 0,
     durationDays: 1,
-    maxRounds: 5,
+    maxRounds: 1,
     taskReward: 1.0,
     stockLabel: '3 Goats (Starter Training Paddock)',
-    bonus: 'RM 5.00 / Day (1-Day Free)',
+    bonus: 'RM 1.00 One-Time (Not Daily)',
     featured: false,
     enabled: true,
     locked: false,

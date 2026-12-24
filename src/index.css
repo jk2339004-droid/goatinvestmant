@@ -415,7 +415,85 @@ html[data-rgf-theme='midnight'] .rgf-magic-royal {
   animation: taskGoatJump 1.1s ease-in-out infinite;
 }
 
+@keyframes rgfLogoKenBurns {
+  0%, 100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.055) translate3d(0, -2px, 0);
+  }
+}
+
+@keyframes rgfHaloSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rgfLogoFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.03);
+  }
+}
+
+@keyframes rgfProgressShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes rgfCoinPop {
+  0%, 100% {
+    transform: translateY(0px) scale(1) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-4px) scale(1.09) rotate(-6deg);
+  }
+  65% {
+    transform: translateY(-2px) scale(1.06) rotate(6deg);
+  }
+}
+
+.rgf-logo-kenburns {
+  animation: rgfLogoKenBurns 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rgf-halo-spin {
+  animation: rgfHaloSpin 6.5s linear infinite;
+  will-change: transform;
+}
+
+.rgf-logo-float {
+  animation: rgfLogoFloat 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.rgf-progress-shimmer {
+  background-size: 200% 100%;
+  animation: rgfProgressShimmer 2.4s linear infinite;
+}
+
+.rgf-coin-pop {
+  animation: rgfCoinPop 2.2s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .rgf-logo-kenburns,
+  .rgf-halo-spin,
+  .rgf-logo-float,
+  .rgf-progress-shimmer,
+  .rgf-coin-pop,
   .rgf-marquee-track,
   .rgf-magic-emerald,
   .rgf-magic-gold,

@@ -32,6 +32,7 @@ import {
 } from '../types/rgf';
 import { PromotionProgressCard } from './PromotionProgressCard';
 import { ManagementRankInsignia, getRankTeamGoal } from './RankInsigniaBadge';
+import { safeFormatMoney } from '../utils/safeRuntime';
 
 interface DailyLuckJobModalProps {
   isOpen: boolean;
@@ -154,11 +155,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   const wasOpenRef = useRef<boolean>(false);
 
   const spinEnabled = siteConfig.dailySpinEnabled !== false;
-  const vipOnly = siteConfig.dailySpinVipOnly !== false;
-  const allowDailyMode = siteConfig.dailySpinAllowDailyMode === true;
-  const spinMode =
-    siteConfig.dailySpinMode === 'daily_vip' && allowDailyMode ? 'daily_vip' : 'per_plan';
-  const spinsPerPlan = Math.max(1, Math.floor(Number(siteConfig.spinsPerPlanPurchase ?? 1) || 1));
+  const vipOnly = true;
+  const spinMode: 'per_plan' = 'per_plan';
+  const spinsPerPlan = 1;
   const isVipMember = Boolean(hasDeposited && activePlan && activePlan.minAmount > 0);
   const cooldownHours = Math.max(1, Number(siteConfig.dailySpinCooldownHours ?? 24) || 24);
   const cooldownMs = cooldownHours * 60 * 60 * 1000;
@@ -201,17 +200,10 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
   const sliceCount = Math.max(2, wheelSlices.length);
   const sliceDeg = 360 / sliceCount;
 
-  const remainingSpinMs =
-    spinMode === 'daily_vip'
-      ? lastSpinAt !== null
-        ? Math.max(0, lastSpinAt + cooldownMs - nowTs)
-        : checkedInToday
-        ? cooldownMs
-        : 0
-      : 0;
-  const isSpinCoolingDown = spinMode === 'daily_vip' && remainingSpinMs > 0;
+  const remainingSpinMs = 0;
+  const isSpinCoolingDown = false;
   const effectiveSpinCredits = isVipMember ? spinCredits : 0;
-  const noCreditsLeft = spinMode === 'per_plan' && effectiveSpinCredits <= 0;
+  const noCreditsLeft = effectiveSpinCredits <= 0;
   const cooldownLabel = formatCooldownTimer(remainingSpinMs);
 
   // Tick every second while modal is open so the 24-hour cooldown countdown updates live
@@ -257,9 +249,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
     if (isOpen && !wasOpenRef.current) {
       setShowSpinPopup(true);
       setSpinPopupWonAmount(
-        (spinMode === 'daily_vip' && isSpinCoolingDown) || (spinMode === 'per_plan' && lastLuckBonus !== null)
-          ? lastLuckBonus
-          : null
+        lastLuckBonus !== null ? lastLuckBonus : null
       );
       if (lastLuckBonus === null) {
         setWinningSliceIdx(null);
@@ -379,14 +369,14 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
       return;
     }
     if (!isVipMember) {
-      onShowToast('Deposit & Paid Plan Required! Buy a paid plan (R1–R3) to unlock 1 Bonus Spin.');
+      onShowToast('Paid Plan Required! Free, daily, and referral spins are closed. Upgrade to a paid plan (R1–R3) for 1 spin.');
       return;
     }
-    if (spinMode === 'per_plan' && effectiveSpinCredits <= 0) {
-      onShowToast('No spin ticket left! Buy or upgrade a paid plan to earn another spin.');
+    if (effectiveSpinCredits <= 0) {
+      onShowToast('No spin ticket left! Upgrade to the next paid plan to unlock 1 new spin (not daily).');
       return;
     }
-    if (isSpinning || isSpinCoolingDown) return;
+    if (isSpinning) return;
 
     // Pick ONLY from REAL winnable slices (never high showcase display-only slices)
     const realIndices = wheelSlices
@@ -738,9 +728,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                         : `Win RM ${spinMinWin.toFixed(0)} – RM ${spinMaxWin.toFixed(0)} Guaranteed`}
                     </p>
                     <p className="text-[10.5px] text-emerald-100/85 tabular-nums">
-                      {spinMode === 'per_plan'
-                        ? `1 Plan Buy = ${spinsPerPlan} Spin · Used: ${totalSpinsUsed}`
-                        : `30-Day Est. Min: RM ${thirtyDayMinTotal.toFixed(2)}`}
+                      {`1 New Paid Plan = 1 Spin (Not Daily · No Free/Ref) · Used: ${totalSpinsUsed}`}
                     </p>
                   </div>
 
@@ -1790,7 +1778,7 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                   <strong>Work Days:</strong> Interns (Monday – Sunday) · R1–R6 Staff (Monday – Friday)
                   <br />
                   <strong>Withdrawal Window:</strong> 10:00 AM to 5:00 PM · Minimum RM{' '}
-                  {siteConfig.minWithdraw.toFixed(0)} MYR · 1 withdrawal per day.
+                  {safeFormatMoney(siteConfig.minWithdraw, 0)} MYR · 1 withdrawal per day.
                 </p>
                 <div className="flex items-center gap-1.5 pt-1 text-[10.5px] font-bold text-[#15803d]">
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -2024,11 +2012,9 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                       +RM {spinPopupWonAmount.toFixed(2)} Credited!
                     </p>
                     <p className="text-[10.5px] font-semibold text-emerald-100 mt-0.5">
-                      {spinMode === 'per_plan'
-                        ? effectiveSpinCredits > 0
-                          ? `${effectiveSpinCredits} spin ticket(s) remaining.`
-                          : `Used your plan spin! Buy another plan to unlock +${spinsPerPlan} spin.`
-                        : `Next spin unlocks in ${cooldownLabel}`}
+                      {effectiveSpinCredits > 0
+                        ? `${effectiveSpinCredits} spin ticket(s) remaining.`
+                        : `Used your plan spin! Upgrade to the next paid plan to unlock +1 spin.`}
                     </p>
                   </div>
                 )}
@@ -2091,8 +2077,8 @@ export const DailyLuckJobModal: React.FC<DailyLuckJobModalProps> = ({
                     <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#facc15]" />
                     <span>
                       {!canTryLuckNow
-                        ? `Premium Users Only: Buy an unlocked paid plan (R1–R3) to unlock +${spinsPerPlan} Bonus Spin ticket.`
-                        : `You have 0 spins left! Every paid plan purchase unlocks +${spinsPerPlan} new Premium spin ticket.`}
+                        ? `Paid Plan Only (No Free, Daily, or Referral Spin): Buy a paid plan (R1–R3) to unlock +1 Bonus Spin.`
+                        : `You have 0 spins left! Upgrade to the next paid plan to unlock +1 new spin ticket (1 per plan upgrade, not daily).`}
                     </span>
                   </div>
                   <button

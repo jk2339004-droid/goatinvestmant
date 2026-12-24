@@ -910,6 +910,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type={showAdminPass ? 'text' : 'password'}
                       value={siteConfig.adminPasscode}
                       onChange={(e) => updateConfig('adminPasscode', e.target.value)}
+                      onBlur={() => {
+                        if (!String(siteConfig.adminPasscode || '').trim()) {
+                          showToast('Admin passcode cannot be empty — please enter at least 4 characters.');
+                        }
+                      }}
                       className="w-full pl-3 pr-9 py-2 rounded-xl border border-[#cde0d1] bg-[#f7f9f5] font-mono font-bold"
                     />
                     <button
@@ -921,6 +926,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  {String(siteConfig.adminPasscode || '').trim().length < 4 && (
+                    <p className="text-[10px] font-bold text-amber-700 mt-1">
+                      Keep at least 4 characters to protect admin access.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -981,40 +991,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </button>
                 </div>
 
-                {/* Spin Rule Mode Selector */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#fef3c7] rounded-xl border border-[#fde68a]">
-                  <button
-                    type="button"
-                    onClick={() => updateConfig('dailySpinMode', 'per_plan')}
-                    className={`py-2 px-2 rounded-lg text-[11px] font-extrabold transition ${
-                      (siteConfig.dailySpinMode || 'per_plan') === 'per_plan' ||
-                      siteConfig.dailySpinAllowDailyMode !== true
-                        ? 'bg-[#14532d] text-white shadow-xs'
-                        : 'text-[#78350f] hover:bg-white/60'
-                    }`}
-                  >
-                    Per Paid Plan (Premium Only)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (siteConfig.dailySpinAllowDailyMode !== true) {
-                        updateConfig('dailySpinAllowDailyMode', true);
-                      }
-                      updateConfig('dailySpinMode', 'daily_vip');
-                    }}
-                    className={`py-2 px-2 rounded-lg text-[11px] font-extrabold transition ${
-                      siteConfig.dailySpinMode === 'daily_vip' &&
-                      siteConfig.dailySpinAllowDailyMode === true
-                        ? 'bg-[#14532d] text-white shadow-xs'
-                        : 'text-[#78350f] hover:bg-white/60'
-                    }`}
-                  >
-                    Daily Spin {siteConfig.dailySpinAllowDailyMode === true ? '(ON)' : '(OFF)'}
-                  </button>
+                {/* Locked Policy Banner */}
+                <div className="bg-[#fef2f2] border border-[#fca5a5] rounded-xl px-3 py-2 text-[10.5px] font-bold text-[#991b1b] leading-snug">
+                  Strict Spin Policy Active: Free Spin, Daily 24h Spin, and Referral Spin are permanently CLOSED. Paid members receive exactly <strong>1 spin per new paid plan upgrade</strong> (not daily).
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
                     <span className="font-bold text-[#132a1c]">Paid-Plan Spin Wheel</span>
                     <input
@@ -1024,68 +1006,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       className="w-4 h-4 accent-[#16a34a]"
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
-                    <span className="font-bold text-[#b91c1c]">Daily 24h Spin</span>
-                    <input
-                      type="checkbox"
-                      checked={siteConfig.dailySpinAllowDailyMode === true}
-                      onChange={(e) => {
-                        const enabled = e.target.checked;
-                        updateConfig('dailySpinAllowDailyMode', enabled);
-                        if (!enabled) {
-                          updateConfig('dailySpinMode', 'per_plan');
-                        }
-                      }}
-                      className="w-4 h-4 accent-[#dc2626]"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-2 bg-white border border-[#fde68a] rounded-xl px-3 py-2 cursor-pointer">
-                    <span className="font-bold text-[#92400e]">Premium Users Only</span>
-                    <input
-                      type="checkbox"
-                      checked={siteConfig.dailySpinVipOnly !== false}
-                      onChange={(e) => updateConfig('dailySpinVipOnly', e.target.checked)}
-                      className="w-4 h-4 accent-[#d97706]"
-                    />
-                  </label>
+                  <div className="flex items-center justify-between gap-2 bg-[#f1f5f9] border border-[#cbd5e1] rounded-xl px-3 py-2">
+                    <span className="font-bold text-[#475569]">Free / Daily / Referral Spin</span>
+                    <span className="px-2 py-0.5 rounded bg-[#fee2e2] text-[#991b1b] text-[10px] font-black uppercase">
+                      CLOSED
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="font-bold text-[#3f5949] block mb-1">
-                      Spins Earned per Plan Buy
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={siteConfig.spinsPerPlanPurchase ?? 1}
-                      onChange={(e) =>
-                        updateConfig(
-                          'spinsPerPlanPurchase',
-                          Math.max(1, Math.min(10, Math.floor(Number(e.target.value) || 1)))
-                        )
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
-                    />
+                  <div className="px-3 py-2 rounded-xl border border-[#fde68a] bg-white">
+                    <span className="font-bold text-[#3f5949] block text-[10px]">
+                      Spins per New Paid Plan Upgrade
+                    </span>
+                    <strong className="text-[#14532d] font-black text-xs">1 Spin (One-Time)</strong>
                   </div>
-                  <div>
-                    <label className="font-bold text-[#3f5949] block mb-1">
-                      Cooldown Hours (Daily Mode)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={168}
-                      value={siteConfig.dailySpinCooldownHours ?? 24}
-                      onChange={(e) =>
-                        updateConfig(
-                          'dailySpinCooldownHours',
-                          Math.max(1, Math.min(168, Number(e.target.value) || 24))
-                        )
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-[#fde68a] bg-white font-bold tabular-nums"
-                    />
+                  <div className="px-3 py-2 rounded-xl border border-[#cbd5e1] bg-[#f8fafc]">
+                    <span className="font-bold text-[#64748b] block text-[10px]">
+                      Daily Cooldown Mode
+                    </span>
+                    <strong className="text-[#991b1b] font-black text-xs">Disabled (Not Daily)</strong>
                   </div>
                 </div>
 

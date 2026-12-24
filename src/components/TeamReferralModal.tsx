@@ -21,6 +21,7 @@ import {
   UserProfile,
   WalletTransaction
 } from '../types/rgf';
+import { safeFormatMoney } from '../utils/safeRuntime';
 
 interface TeamReferralModalProps {
   isOpen: boolean;
@@ -535,7 +536,7 @@ export const TeamReferralModal: React.FC<TeamReferralModalProps> = ({
                   Total Referral Bonus
                 </span>
                 <strong className="text-base font-black text-[#14532d] tabular-nums">
-                  RM {totalReferralEarnings.toFixed(2)}
+                  RM {safeFormatMoney(totalReferralEarnings)}
                 </strong>
               </div>
               <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-2.5">
@@ -692,7 +693,7 @@ export const TeamReferralModal: React.FC<TeamReferralModalProps> = ({
                             {level} · {rate}
                           </span>
                           <p className="text-[9.5px] font-bold text-[#15803d] tabular-nums mt-0.5">
-                            RM {user.walletBalance.toFixed(0)}
+                            RM {safeFormatMoney(user.walletBalance, 0)}
                           </p>
                         </div>
                       </div>

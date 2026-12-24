@@ -48,6 +48,8 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const ORDERS_FILE = path.resolve(DATA_DIR, 'merchant-orders.json');
 const ADMIN_AUTH_FILE = path.resolve(DATA_DIR, 'admin-auth.json');
+const ADMIN_SESSIONS_FILE = path.resolve(DATA_DIR, 'admin-sessions.json');
+const ADMIN_SESSION_COOKIE = 'rgf_admin_sess';
 
 const ALLOWED_PROVIDERS = new Set<GatewayProvider>([
   'duitnow',
@@ -60,14 +62,72 @@ const ALLOWED_PROVIDERS = new Set<GatewayProvider>([
 const ORDER_ID_REGEX = /^[A-Za-z0-9_-]{4,64}$/;
 const USER_ID_REGEX = /^[A-Za-z0-9_-]{2,40}$/;
 const MAX_RECEIPT_DATA_URL_LEN = 800_000;
-const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30-day rolling session
+const MAX_ORDERS_IN_MEMORY = 1000;
+const MAX_ADMIN_SESSIONS = 200;
+const MAX_STREAMS_PER_ORDER = 10;
+const MAX_TOTAL_STREAMS = 200;
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
 
 // In-memory store synced atomically to disk
 let ordersMap = new Map<string, MerchantOrder>();
-// In-memory opaque Bearer tokens for Admin sessions (never persisted to localStorage)
+// SHA-256 hashed Admin session tokens -> expiresAtMs (persisted atomically to disk)
 const adminSessions = new Map<string, number>();
 // Active SSE subscribers keyed by orderId
 const orderStreams = new Map<string, Set<Response>>();
+// Sliding-window rate-limit buckets keyed by "<scope>:<ip>"
+const rateBuckets = new Map<string, RateBucket>();
+
+function getClientIp(req: Request): string {
+  const raw = String(req.ip || req.socket?.remoteAddress || 'unknown').trim();
+  return raw.slice(0, 64) || 'unknown';
+}
+
+function checkRateLimit(scope: string, ip: string, maxHits: number, windowMs: number): boolean {
+  const now = Date.now();
+  const key = `${scope}:${ip}`;
+  const current = rateBuckets.get(key);
+  if (!current || now >= current.resetAt) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (current.count >= maxHits) {
+    return false;
+  }
+  current.count += 1;
+  return true;
+}
+
+function clearRateLimit(scope: string, ip: string): void {
+  rateBuckets.delete(`${scope}:${ip}`);
+}
+
+function pruneOrdersMap(): void {
+  if (ordersMap.size < MAX_ORDERS_IN_MEMORY) return;
+  const sorted = Array.from(ordersMap.values()).sort((a, b) => a.updatedAt - b.updatedAt);
+  for (const order of sorted) {
+    if (ordersMap.size < MAX_ORDERS_IN_MEMORY) break;
+    if (order.status === 'expired' || order.status === 'cancelled' || order.status === 'rejected') {
+      ordersMap.delete(order.orderId);
+    }
+  }
+  if (ordersMap.size >= MAX_ORDERS_IN_MEMORY) {
+    const oldest = sorted[0];
+    if (oldest) ordersMap.delete(oldest.orderId);
+  }
+}
+
+function totalActiveStreams(): number {
+  let count = 0;
+  for (const subs of orderStreams.values()) {
+    count += subs.size;
+  }
+  return count;
+}
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -166,6 +226,76 @@ function verifyAdminPassword(candidate: string): boolean {
   }
 }
 
+function hashSessionToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function loadAdminSessions(): void {
+  try {
+    if (!fs.existsSync(ADMIN_SESSIONS_FILE)) return;
+    const raw = fs.readFileSync(ADMIN_SESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const now = Date.now();
+    for (const [tokenHash, exp] of Object.entries(parsed || {})) {
+      if (typeof exp === 'number' && exp > now && /^[a-f0-9]{64}$/.test(tokenHash)) {
+        adminSessions.set(tokenHash, exp);
+      }
+    }
+  } catch {
+    // ignore corrupted session file safely
+  }
+}
+
+function saveAdminSessions(): void {
+  try {
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [tokenHash, exp] of adminSessions.entries()) {
+      if (exp > now) {
+        out[tokenHash] = exp;
+      } else {
+        adminSessions.delete(tokenHash);
+      }
+    }
+    writeJsonAtomic(ADMIN_SESSIONS_FILE, out);
+  } catch {
+    // ignore transient disk errors
+  }
+}
+
+function setAdminSessionCookie(res: Response, rawToken: string): void {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  res.setHeader(
+    'Set-Cookie',
+    `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(rawToken)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+function clearAdminSessionCookie(res: Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+function createAdminSession(res: Response): string {
+  const now = Date.now();
+  // Prune expired or overflow sessions to keep memory & disk bounded
+  for (const [hash, exp] of adminSessions.entries()) {
+    if (exp <= now) adminSessions.delete(hash);
+  }
+  if (adminSessions.size >= MAX_ADMIN_SESSIONS) {
+    const oldest = Array.from(adminSessions.entries()).sort((a, b) => a[1] - b[1])[0];
+    if (oldest) adminSessions.delete(oldest[0]);
+  }
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashSessionToken(rawToken);
+  adminSessions.set(tokenHash, now + SESSION_TTL_MS);
+  saveAdminSessions();
+  setAdminSessionCookie(res, rawToken);
+  return rawToken;
+}
+
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return null;
@@ -173,14 +303,66 @@ function extractBearerToken(req: Request): string | null {
   return token.length >= 32 ? token : null;
 }
 
-function isValidAdminSession(req: Request): boolean {
-  const token = extractBearerToken(req);
-  if (!token) return false;
-  const expiresAt = adminSessions.get(token);
-  if (!expiresAt) return false;
-  if (Date.now() > expiresAt) {
-    adminSessions.delete(token);
+function extractCookieToken(req: Request): string | null {
+  const cookieHeader = req.headers.cookie || '';
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === ADMIN_SESSION_COOKIE && rest.length > 0) {
+      try {
+        const val = decodeURIComponent(rest.join('=')).trim();
+        return val.length >= 32 ? val : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function isSameOriginOrCustomHeader(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return true;
+  }
+  if (req.headers['x-requested-with']) {
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    const originHost = new URL(String(origin)).host;
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    const expectedHost = forwardedHost || String(req.headers.host || '').trim();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
     return false;
+  }
+}
+
+function isValidAdminSession(req: Request): boolean {
+  const bearer = extractBearerToken(req);
+  const cookieTok = bearer ? null : extractCookieToken(req);
+  const rawToken = bearer || cookieTok;
+  if (!rawToken) return false;
+
+  // Enforce CSRF check when authenticating via cookie on state-changing requests
+  if (!bearer && cookieTok && !isSameOriginOrCustomHeader(req)) {
+    return false;
+  }
+
+  const tokenHash = hashSessionToken(rawToken);
+  const expiresAt = adminSessions.get(tokenHash);
+  if (!expiresAt) return false;
+  const now = Date.now();
+  if (now > expiresAt) {
+    adminSessions.delete(tokenHash);
+    saveAdminSessions();
+    return false;
+  }
+  // Rolling renewal keeps active admins logged in reliably (refresh file at most once per hour)
+  if (expiresAt - now < SESSION_TTL_MS - 1000 * 60 * 60) {
+    adminSessions.set(tokenHash, now + SESSION_TTL_MS);
+    saveAdminSessions();
   }
   return true;
 }
@@ -297,6 +479,11 @@ function sweepExpiredOrders(): boolean {
       emitOrderUpdate(order);
     }
   }
+  for (const [key, bucket] of rateBuckets.entries()) {
+    if (now >= bucket.resetAt) {
+      rateBuckets.delete(key);
+    }
+  }
   if (changed) {
     saveOrders();
   }
@@ -318,6 +505,7 @@ function verifyWebhookSignature(rawBody: string, signatureHeader: string): boole
 }
 
 loadOrders();
+loadAdminSessions();
 sweepExpiredOrders();
 const expiryInterval = setInterval(sweepExpiredOrders, 10_000);
 expiryInterval.unref?.();
@@ -337,9 +525,10 @@ async function startServer(): Promise<void> {
     })
   );
 
-  // Security headers for API responses
+  // Security headers for API responses (no X-Frame-Options so iframe preview works)
   app.use('/api', (_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
@@ -393,6 +582,13 @@ async function startServer(): Promise<void> {
 
   // One-time first-run password setup (locked permanently once claimed or when ADMIN_PASSCODE env is set)
   app.post('/api/payments/admin/claim', (req, res) => {
+    if (!checkRateLimit('admin_claim', getClientIp(req), 10, 15 * 60_000)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many setup attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
     if ((process.env.ADMIN_PASSCODE || '').trim()) {
       res.status(409).json({
         ok: false,
@@ -425,30 +621,45 @@ async function startServer(): Promise<void> {
       claimedAt: Date.now(),
     });
 
-    const token = crypto.randomBytes(32).toString('hex');
-    adminSessions.set(token, Date.now() + SESSION_TTL_MS);
+    const token = createAdminSession(res);
     res.status(201).json({ ok: true, token });
   });
 
   app.post('/api/payments/admin/session', (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit('admin_login', ip, 15, 15 * 60_000)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many login attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
     if (!verifyAdminPassword(passcode)) {
       res.status(401).json({ ok: false, error: 'Invalid admin passcode.' });
       return;
     }
-    const token = crypto.randomBytes(32).toString('hex');
-    adminSessions.set(token, Date.now() + SESSION_TTL_MS);
+    clearRateLimit('admin_login', ip);
+    const token = createAdminSession(res);
     res.json({ ok: true, token });
   });
 
   app.post('/api/payments/admin/logout', (req, res) => {
-    const token = extractBearerToken(req);
-    if (token) adminSessions.delete(token);
+    const bearer = extractBearerToken(req);
+    const cookieTok = extractCookieToken(req);
+    if (bearer) adminSessions.delete(hashSessionToken(bearer));
+    if (cookieTok) adminSessions.delete(hashSessionToken(cookieTok));
+    saveAdminSessions();
+    clearAdminSessionCookie(res);
     res.json({ ok: true });
   });
 
   // ---------------- Create Authoritative Merchant Order ----------------
   app.post('/api/payments/orders', (req, res) => {
+    if (!checkRateLimit('create_order', getClientIp(req), 30, 5 * 60_000)) {
+      res.status(429).json({ ok: false, error: 'Too many order requests. Please slow down.' });
+      return;
+    }
     sweepExpiredOrders();
 
     const orderId = sanitizeText(req.body?.orderId, 64);
@@ -487,6 +698,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    pruneOrdersMap();
     const now = Date.now();
     const order: MerchantOrder = {
       orderId,
@@ -515,6 +727,10 @@ async function startServer(): Promise<void> {
   app.get('/api/payments/orders/:orderId', (req, res) => {
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
@@ -547,9 +763,19 @@ async function startServer(): Promise<void> {
   app.get('/api/payments/orders/:orderId/stream', (req, res) => {
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
+      return;
+    }
+
+    let subs = orderStreams.get(orderId);
+    if ((subs && subs.size >= MAX_STREAMS_PER_ORDER) || totalActiveStreams() >= MAX_TOTAL_STREAMS) {
+      res.status(429).json({ ok: false, error: 'Too many live listeners open.' });
       return;
     }
 
@@ -559,7 +785,6 @@ async function startServer(): Promise<void> {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    let subs = orderStreams.get(orderId);
     if (!subs) {
       subs = new Set();
       orderStreams.set(orderId, subs);
@@ -594,11 +819,24 @@ async function startServer(): Promise<void> {
 
   // ---------------- User Claims Payment ("I Have Paid" -> ALWAYS Pending!) ----------------
   app.post('/api/payments/orders/:orderId/claim', (req, res) => {
+    if (!checkRateLimit('claim_order', getClientIp(req), 30, 5 * 60_000)) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment.' });
+      return;
+    }
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
+      return;
+    }
+    const claimedBy = sanitizeText(req.body?.userId, 40);
+    if (claimedBy && claimedBy !== order.userId) {
+      res.status(403).json({ ok: false, error: 'Order belongs to another member.' });
       return;
     }
 
@@ -635,9 +873,18 @@ async function startServer(): Promise<void> {
   app.post('/api/payments/orders/:orderId/cancel', (req, res) => {
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
+      return;
+    }
+    const actor = sanitizeText(req.body?.userId, 40);
+    if (actor && actor !== order.userId) {
+      res.status(403).json({ ok: false, error: 'Order belongs to another member.' });
       return;
     }
     if (order.status === 'created') {
@@ -652,9 +899,18 @@ async function startServer(): Promise<void> {
   // ---------------- Acknowledge Wallet Credit (Prevents Double-Credit) ----------------
   app.post('/api/payments/orders/:orderId/ack-credit', (req, res) => {
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
+      return;
+    }
+    const actor = sanitizeText(req.body?.userId, 40);
+    if (actor && actor !== order.userId) {
+      res.status(403).json({ ok: false, error: 'Order belongs to another member.' });
       return;
     }
     if (order.status !== 'paid') {
@@ -673,6 +929,10 @@ async function startServer(): Promise<void> {
   app.post('/api/payments/admin/orders/:orderId/approve', requireAdminAuth, (req, res) => {
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
@@ -705,6 +965,10 @@ async function startServer(): Promise<void> {
   app.post('/api/payments/admin/orders/:orderId/reject', requireAdminAuth, (req, res) => {
     sweepExpiredOrders();
     const orderId = sanitizeText(req.params.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const order = ordersMap.get(orderId);
     if (!order) {
       res.status(404).json({ ok: false, error: 'Order not found.' });
@@ -741,6 +1005,10 @@ async function startServer(): Promise<void> {
     }
 
     const orderId = sanitizeText(req.body?.orderId, 64);
+    if (!ORDER_ID_REGEX.test(orderId)) {
+      res.status(400).json({ ok: false, error: 'Invalid orderId format.' });
+      return;
+    }
     const statusRaw = sanitizeText(req.body?.status, 24).toLowerCase();
     const paidAmount = Number(req.body?.amount);
     const providerRef = sanitizeText(req.body?.providerRef, 80);
@@ -809,10 +1077,34 @@ async function startServer(): Promise<void> {
     });
   }
 
+  // Safety error handler prevents malformed JSON/oversized payloads from crashing or leaking internals
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    const errObj = err as { status?: number; type?: string; message?: string } | null;
+    if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+      res.status(413).json({ ok: false, error: 'Request payload is too large.' });
+      return;
+    }
+    if (err instanceof SyntaxError || errObj?.type === 'entity.parse.failed' || errObj?.status === 400) {
+      res.status(400).json({ ok: false, error: 'Invalid JSON payload.' });
+      return;
+    }
+    console.error('[RGF Server Error]', errObj?.message || err);
+    res.status(500).json({ ok: false, error: 'Unexpected server error. Please try again.' });
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`RGF Merchant Server listening on http://localhost:${PORT}`);
   });
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[RGF Server] Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[RGF Server] Uncaught exception:', err);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

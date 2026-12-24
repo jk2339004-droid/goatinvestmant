@@ -43,6 +43,7 @@ import {
   fetchServerOrder,
   ServerMerchantOrder
 } from '../utils/merchantApi';
+import { safeExternalUrl } from '../utils/safeRuntime';
 import { isSafeExternalHttpsUrl } from '../utils/banks';
 
 interface PaymentProcessPageProps {
@@ -1180,9 +1181,9 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                 </div>
 
                 {/* Live Hosted Gateway Button (Shown ONLY when real merchant HOSTED_CHECKOUT_URL is configured) */}
-                {hasLiveHostedRedirect && serverOrder?.checkoutUrl && (
+                {hasLiveHostedRedirect && safeExternalUrl(serverOrder?.checkoutUrl) && (
                   <a
-                    href={serverOrder.checkoutUrl}
+                    href={safeExternalUrl(serverOrder?.checkoutUrl)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full min-h-[44px] rounded-xl bg-[#005abe] hover:bg-[#004596] border-b-[3px] border-[#002f6c] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 transition"

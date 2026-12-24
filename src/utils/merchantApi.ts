@@ -124,9 +124,12 @@ export async function fetchMerchantAdminStatus(
   token?: string | null
 ): Promise<MerchantAdminStatus | null> {
   try {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { 'X-Requested-With': 'RGF-Admin' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch('/api/payments/admin/status', { headers });
+    const res = await fetch('/api/payments/admin/status', {
+      headers,
+      credentials: 'same-origin',
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -140,7 +143,11 @@ export async function claimMerchantAdminPassword(
   try {
     const res = await fetch('/api/payments/admin/claim', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'RGF-Admin',
+      },
       body: JSON.stringify({ passcode }),
     });
     return await res.json();
@@ -155,7 +162,11 @@ export async function loginMerchantAdmin(
   try {
     const res = await fetch('/api/payments/admin/session', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'RGF-Admin',
+      },
       body: JSON.stringify({ passcode }),
     });
     return await res.json();
@@ -164,12 +175,29 @@ export async function loginMerchantAdmin(
   }
 }
 
+export async function logoutMerchantAdmin(token?: string | null): Promise<void> {
+  try {
+    const headers: Record<string, string> = { 'X-Requested-With': 'RGF-Admin' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    await fetch('/api/payments/admin/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+    });
+  } catch {
+    // ignore transient network errors on logout
+  }
+}
+
 export async function fetchAdminServerOrders(
-  token: string
+  token?: string | null
 ): Promise<{ ok: boolean; orders?: ServerMerchantOrder[]; error?: string }> {
   try {
+    const headers: Record<string, string> = { 'X-Requested-With': 'RGF-Admin' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch('/api/payments/orders', {
-      headers: { Authorization: `Bearer ${token}` },
+      headers,
+      credentials: 'same-origin',
     });
     return await res.json();
   } catch {
@@ -178,15 +206,18 @@ export async function fetchAdminServerOrders(
 }
 
 export async function approveAdminServerOrder(
-  token: string,
+  token: string | null | undefined,
   orderId: string
 ): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
   try {
+    const headers: Record<string, string> = { 'X-Requested-With': 'RGF-Admin' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(
       `/api/payments/admin/orders/${encodeURIComponent(orderId)}/approve`,
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers,
       }
     );
     return await res.json();
@@ -196,15 +227,18 @@ export async function approveAdminServerOrder(
 }
 
 export async function rejectAdminServerOrder(
-  token: string,
+  token: string | null | undefined,
   orderId: string
 ): Promise<{ ok: boolean; order?: ServerMerchantOrder; error?: string }> {
   try {
+    const headers: Record<string, string> = { 'X-Requested-With': 'RGF-Admin' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(
       `/api/payments/admin/orders/${encodeURIComponent(orderId)}/reject`,
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'same-origin',
+        headers,
       }
     );
     return await res.json();
