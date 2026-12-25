@@ -150,7 +150,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 16;
+const TIER_ART_VERSION = 17;
 
 const FIXED_DEPOSIT_PRESETS = ['100', '150', '450', '1350', '4480', '13440', '32400', '65000', '130000'] as const;
 const FIXED_WITHDRAW_PRESETS = ['10', '20', '70', '200', '700', '2000', '7000', '15000', '30000'] as const;
@@ -789,6 +789,16 @@ export default function App() {
     setEntryNoticeStep((prev) => (prev === 1 ? 2 : null));
   };
 
+  // Closed Day English Notification Modal state (auto-shows once per session/state on Closed Days)
+  const [closedDayModalOpen, setClosedDayModalOpen] = useState(false);
+  const [dismissedClosedDayKey, setDismissedClosedDayKey] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('rgf_closed_day_dismissed') || '';
+    } catch {
+      return '';
+    }
+  });
+
   // Toast
   const [toast, setToast] = useState<string | null>(null);
 
@@ -1243,6 +1253,22 @@ export default function App() {
   };
 
   const closedDayStatus = getClosedDayStatus(siteConfig);
+  const activeClosedDayKey = `${getMalaysiaDateKey()}-${closedDayStatus.isForcedClosed ? 'forced' : 'sched'}-${closedDayStatus.closedDaysLabel}`;
+  const shouldAutoShowClosedDayModal =
+    closedDayStatus.isClosedNow &&
+    !isAdminDomainRoute() &&
+    !adminOpen &&
+    !entryNoticeStep &&
+    dismissedClosedDayKey !== activeClosedDayKey;
+  const handleDismissClosedDayNotice = () => {
+    setClosedDayModalOpen(false);
+    setDismissedClosedDayKey(activeClosedDayKey);
+    try {
+      sessionStorage.setItem('rgf_closed_day_dismissed', activeClosedDayKey);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const withdrewToday = hasWithdrawnToday(requests, userProfile.memberId);
   const activePlan = tiers.find((t) => t.id === activePlanId) || null;
   const isPaidActivePlan = Boolean(activePlan && activePlan.minAmount > 0);
@@ -1670,6 +1696,12 @@ export default function App() {
   };
 
   const handleDailyCheckIn = (prizeAmount?: number) => {
+    if (closedDayStatus.incomeBlocked) {
+      showToast(
+        `Closed Day (${closedDayStatus.dayName}): Income is paused today. Your spin ticket stays saved until ${closedDayStatus.nextOpenDayName}.`
+      );
+      return;
+    }
     if (siteConfig.dailySpinEnabled === false) {
       showToast('Paid-Plan Bonus Spin is currently paused by Admin.');
       return;
@@ -4186,6 +4218,34 @@ export default function App() {
           <div className="bg-[#f59e0b] text-white px-3.5 py-2 text-[11px] font-extrabold flex items-center justify-center gap-2">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
             <span>Offline Mode — Viewing cached RGF Royal Goat Farm data</span>
+          </div>
+        )}
+
+        {/* Site-Wide English Closed Day Notification Banner */}
+        {closedDayStatus.isClosedNow && (
+          <div className="bg-[#991b1b] text-white px-3.5 py-2.5 flex items-center justify-between gap-2.5 border-b border-[#7f1d1d] z-20">
+            <div className="flex items-start gap-2 min-w-0">
+              <Clock className="w-4 h-4 text-[#fef08a] shrink-0 mt-0.5" />
+              <div className="min-w-0 text-[11px] leading-snug">
+                <p className="font-black uppercase tracking-wide text-[#fef08a] truncate">
+                  Closed Day Notice · {closedDayStatus.dayName}
+                </p>
+                <p className="text-white/95 font-medium truncate">
+                  {closedDayStatus.incomeBlocked && closedDayStatus.withdrawBlocked
+                    ? `Income & withdrawals are paused today. Reopens ${closedDayStatus.nextOpenDayName}.`
+                    : closedDayStatus.incomeBlocked
+                    ? `Daily tasks & income are paused today. Reopens ${closedDayStatus.nextOpenDayName}.`
+                    : closedDayStatus.message}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setClosedDayModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-white text-[#991b1b] text-[10px] font-black uppercase shrink-0 hover:bg-[#fee2e2] transition"
+            >
+              Notice
+            </button>
           </div>
         )}
 
@@ -7780,6 +7840,13 @@ export default function App() {
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              {!isWithdrawPage && (
+                                <img
+                                  src={gw.qrImageSrc || LOGOS.chowQrImg}
+                                  alt={`${gw.name} QR`}
+                                  className="w-9 h-9 rounded-lg object-contain bg-white border border-[#f8d0de] shrink-0"
+                                />
+                              )}
                               {isWithdrawPage && boundMatch && (
                                 <span className="px-2 py-0.5 rounded-md bg-[#dcfce7] text-[#15803d] text-[9.5px] font-extrabold">
                                   Bound
@@ -7821,6 +7888,25 @@ export default function App() {
                         <span className="whitespace-nowrap shrink-0">
                           {siteConfig.requireDepositApproval ? 'Admin / Webhook Verify' : 'Instant Approve'}
                         </span>
+                      </div>
+
+                      <div className="pt-2 mt-1 border-t border-[#bbf7d0] flex items-center gap-3">
+                        <img
+                          src={activeGateway.qrImageSrc || LOGOS.chowQrImg}
+                          alt="Malaysia National QR"
+                          className="w-16 h-16 rounded-xl object-contain bg-white border border-[#f8d0de] shrink-0 p-0.5"
+                        />
+                        <div className="min-w-0 text-left space-y-0.5">
+                          <p className="text-[11px] font-extrabold text-[#ed3068] truncate">
+                            MALAYSIA NATIONAL QR
+                          </p>
+                          <p className="text-[10.5px] font-mono font-bold text-[#132a1c] truncate">
+                            ID: {activeGateway.accountNumber}
+                          </p>
+                          <p className="text-[10px] text-[#4b6355] leading-snug">
+                            Tap below to open your payment QR with RM {(Number(amountInput) || 0).toFixed(2)} ready.
+                          </p>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -8575,6 +8661,26 @@ export default function App() {
                 </button>
               </div>
               <div className="space-y-2 text-xs">
+                {closedDayStatus.isClosedNow && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveModal(null);
+                      setClosedDayModalOpen(true);
+                    }}
+                    className="w-full text-left bg-[#fef2f2] border border-[#fca5a5] hover:border-[#dc2626] rounded-xl p-3 transition flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="font-extrabold text-[#991b1b] uppercase text-[10.5px] tracking-wide">
+                        Closed Day Notice · {closedDayStatus.dayName}
+                      </p>
+                      <p className="text-[#7f1d1d] mt-0.5 leading-snug">
+                        {closedDayStatus.message}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#991b1b] shrink-0" />
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setActiveModal(null);
@@ -8590,10 +8696,30 @@ export default function App() {
                   </div>
                   <ChevronRight className="w-4 h-4 text-[#92400e] shrink-0" />
                 </button>
-                <div className="bg-[#edf6ef] border border-[#cfe3d3] rounded-xl p-3">
-                  <p className="font-bold text-[#14532d]">Goat Feeding Window Active</p>
-                  <p className="text-[#4b6355] mt-0.5">
-                    {canProcessPlanWork
+                <div
+                  className={`rounded-xl p-3 border ${
+                    closedDayStatus.incomeBlocked
+                      ? 'bg-[#fff7ed] border-[#fdba74]'
+                      : 'bg-[#edf6ef] border-[#cfe3d3]'
+                  }`}
+                >
+                  <p
+                    className={`font-bold ${
+                      closedDayStatus.incomeBlocked ? 'text-[#9a3412]' : 'text-[#14532d]'
+                    }`}
+                  >
+                    {closedDayStatus.incomeBlocked
+                      ? 'Daily Tasks & Income Paused (Closed Day)'
+                      : 'Goat Feeding Window Active'}
+                  </p>
+                  <p
+                    className={`mt-0.5 ${
+                      closedDayStatus.incomeBlocked ? 'text-[#7c2d12]' : 'text-[#4b6355]'
+                    }`}
+                  >
+                    {closedDayStatus.incomeBlocked
+                      ? `No income is credited on ${closedDayStatus.dayName}. Tasks resume on ${closedDayStatus.nextOpenDayName} (MYT).`
+                      : canProcessPlanWork
                       ? `Complete your ${maxFeedingRounds} Suapan feeding rounds before midnight.`
                       : 'Deposit and activate a plan to unlock Suapan feeding rounds.'}
                   </p>
@@ -8944,6 +9070,72 @@ export default function App() {
             onSelect={(bank) => setBindBankName(bank.name)}
             onClose={() => setShowBankPicker(false)}
           />
+        )}
+
+        {/* English Closed Day Popup Notification Modal */}
+        {(closedDayModalOpen || shouldAutoShowClosedDayModal) && (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-[370px] rounded-3xl overflow-hidden shadow-2xl border-2 border-[#fca5a5] animate-pop-in">
+              <div className="bg-[#991b1b] px-5 py-4 text-white flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5 text-[#fef08a]" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-[#fef08a]">
+                      Closed Day Notice
+                    </p>
+                    <h3 className="text-base font-extrabold leading-tight">
+                      Today is a Closed Day ({closedDayStatus.dayName})
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDismissClosedDayNotice}
+                  aria-label="Close notice"
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-3.5 text-center">
+                <p className="text-xs font-semibold text-[#374151] leading-relaxed">
+                  {closedDayStatus.message}
+                </p>
+                <div className="grid grid-cols-2 gap-2 text-[11px] font-bold">
+                  <div
+                    className={`rounded-xl px-2.5 py-2 border ${
+                      closedDayStatus.incomeBlocked
+                        ? 'bg-[#fef2f2] border-[#fca5a5] text-[#991b1b]'
+                        : 'bg-[#f0fdf4] border-[#86efac] text-[#15803d]'
+                    }`}
+                  >
+                    Income &amp; Tasks: {closedDayStatus.incomeBlocked ? 'PAUSED' : 'OPEN'}
+                  </div>
+                  <div
+                    className={`rounded-xl px-2.5 py-2 border ${
+                      closedDayStatus.withdrawBlocked
+                        ? 'bg-[#fef2f2] border-[#fca5a5] text-[#991b1b]'
+                        : 'bg-[#f0fdf4] border-[#86efac] text-[#15803d]'
+                    }`}
+                  >
+                    Withdrawals: {closedDayStatus.withdrawBlocked ? 'OFF' : 'OPEN'}
+                  </div>
+                </div>
+                <p className="text-[11px] font-bold text-[#9a3412] bg-[#fff7ed] border border-[#fed7aa] rounded-xl px-3 py-2">
+                  Next Working Day: {closedDayStatus.nextOpenDayName} (Malaysia Time)
+                </p>
+                <button
+                  type="button"
+                  onClick={handleDismissClosedDayNotice}
+                  className="w-full py-3 rounded-2xl bg-[#991b1b] hover:bg-[#7f1d1d] text-white text-xs font-extrabold transition"
+                >
+                  I Understand
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

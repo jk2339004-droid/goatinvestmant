@@ -65,7 +65,7 @@ export const LOGOS = {
   farmLicenceCert: '/assets/aistudio/image_d5004499.png',
   duitnowLogo: '/assets/aistudio/images__3__24a21ed0.jpg',
   tngLogo: '/assets/aistudio/images__4__57164f0f.jpg',
-  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-25_at_1.03.26_PM_abf36b9a.jpeg',
+  chowQrImg: '/assets/aistudio/image_c0c46309.png',
   withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
   rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
   referralCommissionTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-20_at_7.27.53_PM_c1fab877.jpeg',

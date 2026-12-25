@@ -984,7 +984,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Weekend / Closed Days Control (Saturday & Sunday Off — Income & Withdrawals) */}
+              {/* Weekend / Closed Days Control (Saturday & Sunday Off — ON/OFF Buttons, Day Controls & English Notification) */}
               {(() => {
                 const cdStatus = getClosedDayStatus(siteConfig);
                 const selectedDays = Array.isArray(siteConfig.closedDaysOfWeek)
@@ -996,27 +996,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     : [...selectedDays, dayIdx].sort((a, b) => a - b);
                   updateConfig('closedDaysOfWeek', next);
                 };
+                const scheduleEnabled = siteConfig.closedDaysEnabled !== false;
+                const forceClosed = Boolean(siteConfig.closedDaysForceNow);
+                const blockIncome = siteConfig.closedDaysBlockIncome !== false;
+                const blockWithdraw = siteConfig.closedDaysBlockWithdraw !== false;
                 return (
                   <div className="bg-[#fff7ed] border border-[#fdba74] rounded-2xl p-3.5 space-y-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h4 className="font-extrabold text-[#9a3412] flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-[#ea580c]" />
-                          <span>Closed Days (Weekend Off — Sat &amp; Sun)</span>
+                          <span>Closed Days Control (Saturday / Weekend Off)</span>
                         </h4>
                         <p className="text-[10.5px] text-[#7c2d12]">
-                          Malaysia Time (MYT): Today is <strong>{cdStatus.dayName}</strong> · Closed Days: <strong>{cdStatus.closedDaysLabel}</strong>
+                          Malaysia Time (MYT): Today is <strong>{cdStatus.dayName}</strong> · Off Days: <strong>{cdStatus.closedDaysLabel}</strong> · Next Open: <strong>{cdStatus.nextOpenDayName}</strong>
                         </p>
                       </div>
                       <span
                         className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
                           cdStatus.isClosedNow
-                            ? 'bg-[#fee2e2] text-[#991b1b] border border-[#fca5a5]'
+                            ? 'bg-[#dc2626] text-white'
                             : 'bg-[#dcfce7] text-[#15803d] border border-[#86efac]'
                         }`}
                       >
                         {cdStatus.isForcedClosed
-                          ? 'CLOSED (FORCED)'
+                          ? 'CLOSED NOW (MANUAL)'
                           : cdStatus.isScheduledClosed
                           ? 'CLOSED TODAY'
                           : 'OPEN TODAY'}
@@ -1024,48 +1028,103 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
-                        <span className="font-bold text-[#132a1c]">Enable Closed Days Schedule</span>
-                        <input
-                          type="checkbox"
-                          checked={siteConfig.closedDaysEnabled !== false}
-                          onChange={(e) => updateConfig('closedDaysEnabled', e.target.checked)}
-                          className="w-4 h-4 accent-[#ea580c]"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fca5a5] rounded-xl px-3 py-2 cursor-pointer">
-                        <span className="font-bold text-[#991b1b]">Force Close Right Now</span>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(siteConfig.closedDaysForceNow)}
-                          onChange={(e) => updateConfig('closedDaysForceNow', e.target.checked)}
-                          className="w-4 h-4 accent-[#dc2626]"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
-                        <span className="font-bold text-[#132a1c]">Stop Income &amp; Tasks</span>
-                        <input
-                          type="checkbox"
-                          checked={siteConfig.closedDaysBlockIncome !== false}
-                          onChange={(e) => updateConfig('closedDaysBlockIncome', e.target.checked)}
-                          className="w-4 h-4 accent-[#ea580c]"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
-                        <span className="font-bold text-[#132a1c]">Turn OFF Withdrawals</span>
-                        <input
-                          type="checkbox"
-                          checked={siteConfig.closedDaysBlockWithdraw !== false}
-                          onChange={(e) => updateConfig('closedDaysBlockWithdraw', e.target.checked)}
-                          className="w-4 h-4 accent-[#ea580c]"
-                        />
-                      </label>
+                      <div className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2">
+                        <span className="font-bold text-[#132a1c]">Closed Days System</span>
+                        <button
+                          type="button"
+                          onClick={() => updateConfig('closedDaysEnabled', !scheduleEnabled)}
+                          className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase min-w-[60px] transition ${
+                            scheduleEnabled
+                              ? 'bg-[#16a34a] text-white hover:bg-[#15803d]'
+                              : 'bg-[#e5e7eb] text-[#4b5563] hover:bg-[#d1d5db]'
+                          }`}
+                        >
+                          {scheduleEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-white border border-[#fca5a5] rounded-xl px-3 py-2">
+                        <span className="font-bold text-[#991b1b]">Force Close Today Now</span>
+                        <button
+                          type="button"
+                          onClick={() => updateConfig('closedDaysForceNow', !forceClosed)}
+                          className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase min-w-[82px] transition ${
+                            forceClosed
+                              ? 'bg-[#dc2626] text-white hover:bg-[#b91c1c]'
+                              : 'bg-[#e5e7eb] text-[#4b5563] hover:bg-[#d1d5db]'
+                          }`}
+                        >
+                          {forceClosed ? 'CLOSED ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2">
+                        <span className="font-bold text-[#132a1c]">Block Income &amp; Tasks</span>
+                        <button
+                          type="button"
+                          onClick={() => updateConfig('closedDaysBlockIncome', !blockIncome)}
+                          className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase min-w-[60px] transition ${
+                            blockIncome
+                              ? 'bg-[#ea580c] text-white hover:bg-[#c2410c]'
+                              : 'bg-[#e5e7eb] text-[#4b5563] hover:bg-[#d1d5db]'
+                          }`}
+                        >
+                          {blockIncome ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2">
+                        <span className="font-bold text-[#132a1c]">Block Withdrawals</span>
+                        <button
+                          type="button"
+                          onClick={() => updateConfig('closedDaysBlockWithdraw', !blockWithdraw)}
+                          className={`px-3 py-1 rounded-lg text-[10.5px] font-black uppercase min-w-[60px] transition ${
+                            blockWithdraw
+                              ? 'bg-[#ea580c] text-white hover:bg-[#c2410c]'
+                              : 'bg-[#e5e7eb] text-[#4b5563] hover:bg-[#d1d5db]'
+                          }`}
+                        >
+                          {blockWithdraw ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <span className="font-bold text-[#7c2d12] block text-[10.5px]">
-                        Select Weekly Closed Days (Default: Saturday &amp; Sunday)
-                      </span>
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-bold text-[#7c2d12] text-[10.5px]">
+                          Select Weekly Off Days (Red = Closed Day)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateConfig('closedDaysOfWeek', [6, 0])}
+                            className="px-2 py-0.5 rounded-md bg-white border border-[#fdba74] text-[#9a3412] text-[10px] font-bold hover:bg-[#ffedd5]"
+                          >
+                            Sat &amp; Sun
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateConfig('closedDaysOfWeek', [6])}
+                            className="px-2 py-0.5 rounded-md bg-white border border-[#fdba74] text-[#9a3412] text-[10px] font-bold hover:bg-[#ffedd5]"
+                          >
+                            Sat Only
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateConfig('closedDaysOfWeek', [0])}
+                            className="px-2 py-0.5 rounded-md bg-white border border-[#fdba74] text-[#9a3412] text-[10px] font-bold hover:bg-[#ffedd5]"
+                          >
+                            Sun Only
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateConfig('closedDaysOfWeek', [])}
+                            className="px-2 py-0.5 rounded-md bg-white border border-[#e5e7eb] text-[#4b5563] text-[10px] font-bold hover:bg-[#f3f4f6]"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
                       <div className="grid grid-cols-7 gap-1.5">
                         {CLOSED_DAY_OPTIONS.map((d) => {
                           const active = selectedDays.includes(d.index);
@@ -1089,7 +1148,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                     <div>
                       <label className="font-bold text-[#7c2d12] block text-[10.5px] mb-1">
-                        Closed Day Notice Message (Shown on Task, Ranch &amp; Withdraw pages)
+                        English Site Notification Message (Shown as Closed Day Banner &amp; Popup)
                       </label>
                       <textarea
                         rows={2}
@@ -1097,6 +1156,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         onChange={(e) => updateConfig('closedDaysMessage', e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-[#fed7aa] bg-white text-[11px] font-medium"
                       />
+                    </div>
+
+                    <div className="rounded-xl bg-[#7f1d1d] text-white px-3 py-2 text-[10.5px] flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-black uppercase tracking-wide text-[#fecaca]">
+                          Live English Notification Preview:
+                        </span>{' '}
+                        <span className="font-semibold">{cdStatus.message}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1770,18 +1838,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-extrabold text-[#132a1c] truncate">{gw.name}</h3>
-                      <span className="text-[10px] font-bold uppercase text-[#15803d] shrink-0">
-                        {gw.provider}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <h3 className="text-xs font-extrabold text-[#132a1c] truncate">{gw.name}</h3>
+                          <span className="text-[9.5px] font-bold uppercase text-[#15803d] shrink-0">
+                            {gw.provider}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-[#5c7264] truncate">{gw.bankName} · {gw.accountNumber}</p>
+                        <p className="text-[10px] font-bold text-[#14532d] mt-0.5">
+                          {gw.preferDynamicAmountQr || !gw.qrImageSrc
+                            ? 'Auto-Amount Dynamic QR Enabled'
+                            : 'Static Uploaded QR Photo'}
+                        </p>
+                      </div>
+                      <img
+                        src={gw.qrImageSrc || LOGOS.chowQrImg}
+                        alt={`${gw.name} QR`}
+                        className="w-12 h-12 rounded-lg object-contain bg-white border border-[#f8d0de] shrink-0"
+                      />
                     </div>
-                    <p className="text-[10.5px] text-[#5c7264] truncate">{gw.bankName} · {gw.accountNumber}</p>
-                    <p className="text-[10px] font-bold text-[#14532d] mt-0.5">
-                      {gw.preferDynamicAmountQr || !gw.qrImageSrc
-                        ? 'Auto-Amount Dynamic QR Enabled'
-                        : 'Static Uploaded QR Photo'}
-                    </p>
                     <div className="flex items-center gap-1.5 mt-2.5">
                       <button
                         type="button"

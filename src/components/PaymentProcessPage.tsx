@@ -647,10 +647,11 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
   const theme = getProviderTheme(selectedGateway.provider);
   // CRITICAL: Prefer the dynamically generated EMVCo QR (Tag 01=12, Tag 54=exact RM amount, valid CRC16)
   // so Touch 'n Go / DuitNow / MAE / CIMB / Boost automatically pre-fill the selected deposit amount on scan.
-  const activeQrSrc =
-    selectedGateway.preferDynamicAmountQr !== false && qrDataUrl
-      ? qrDataUrl
-      : selectedGateway.qrImageSrc?.trim() || qrDataUrl;
+  const isUsingStaticQr =
+    selectedGateway.preferDynamicAmountQr === false && Boolean(selectedGateway.qrImageSrc?.trim());
+  const activeQrSrc = isUsingStaticQr
+    ? selectedGateway.qrImageSrc.trim()
+    : qrDataUrl || selectedGateway.qrImageSrc?.trim() || '';
   const hasLiveHostedRedirect = Boolean(
     serverOrder?.hostedGatewayConfigured && isSafeExternalHttpsUrl(serverOrder?.checkoutUrl)
   );
@@ -1033,10 +1034,10 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
               </div>
             ) : (
               <>
-                {/* Clean Pink Malaysia National QR Card (Dynamic Auto-Amount EMVCo QR + Admin Gateway Logo) */}
-                <div className="w-full max-w-[300px] rounded-3xl bg-gradient-to-b from-[#e11d48] to-[#db2777] p-3.5 shadow-md">
-                  <div className="rgf-qr-safe bg-white rounded-2xl p-3 flex flex-col items-center">
-                    <div className="w-full flex items-center justify-between gap-2 mb-1.5">
+                {/* Malaysia National QR Card (exact #ed3068 matching uploaded QR + Admin Gateway Logo) */}
+                {isUsingStaticQr ? (
+                  <div className="w-full max-w-[300px] rounded-3xl bg-white border border-[#f8d0de] p-3 shadow-md flex flex-col items-center">
+                    <div className="w-full flex items-center justify-between gap-2 mb-1.5 px-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <img
                           src={resolveGatewayLogo(selectedGateway)}
@@ -1055,31 +1056,63 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
                         RM {amount.toFixed(2)}
                       </span>
                     </div>
-
-                    {activeQrSrc ? (
-                      <img
-                        src={activeQrSrc}
-                        alt={`Malaysia National QR for RM ${amount.toFixed(2)}`}
-                        className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
-                      />
-                    ) : (
-                      <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
-                        Preparing QR...
+                    <img
+                      src={activeQrSrc}
+                      alt={`Malaysia National QR for RM ${amount.toFixed(2)}`}
+                      className="mx-auto rounded-2xl object-contain bg-white w-64 h-64"
+                    />
+                    <p className="mt-1.5 text-center text-[11px] font-mono font-bold text-[#ed3068]">
+                      ID: {selectedGateway.accountNumber} · Pay RM {amount.toFixed(2)}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="w-full max-w-[300px] rounded-3xl bg-[#ed3068] p-3.5 shadow-md">
+                    <div className="rgf-qr-safe bg-white rounded-2xl p-3 flex flex-col items-center">
+                      <div className="w-full flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <img
+                            src={resolveGatewayLogo(selectedGateway)}
+                            alt={selectedGateway.name}
+                            onError={(e) => {
+                              const fallback = resolveDefaultProviderLogo(selectedGateway.provider);
+                              if (e.currentTarget.src !== fallback) e.currentTarget.src = fallback;
+                            }}
+                            className="w-6 h-6 rounded-md object-contain bg-white border border-[#f1f5f9] shrink-0"
+                          />
+                          <span className="text-[10.5px] font-extrabold text-[#0f172a] truncate">
+                            {selectedGateway.accountName}
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-[#dcfce7] text-[#15803d] text-[9.5px] font-black whitespace-nowrap shrink-0 tabular-nums">
+                          RM {amount.toFixed(2)}
+                        </span>
                       </div>
+
+                      {activeQrSrc ? (
+                        <img
+                          src={activeQrSrc}
+                          alt={`Malaysia National QR for RM ${amount.toFixed(2)}`}
+                          className="mx-auto rounded-lg object-contain bg-white w-56 h-56"
+                        />
+                      ) : (
+                        <div className="w-56 h-56 mx-auto flex items-center justify-center text-xs text-[#5c7264]">
+                          Preparing QR...
+                        </div>
+                      )}
+                    </div>
+                    <p className="mt-2.5 text-center text-[13px] font-extrabold tracking-widest text-white uppercase">
+                      MALAYSIA NATIONAL QR
+                    </p>
+                    <p className="mt-0.5 text-center text-[11px] font-mono font-bold text-white/90">
+                      ID: {selectedGateway.accountNumber} · RM {amount.toFixed(2)}
+                    </p>
+                    {parsedQrInfo?.isDynamic && (
+                      <p className="mt-1 text-center text-[9.5px] font-extrabold text-[#fef08a] tracking-wide">
+                        AUTO-FILLED AMOUNT: RM {amount.toFixed(2)} ON SCAN
+                      </p>
                     )}
                   </div>
-                  <p className="mt-2.5 text-center text-[13px] font-extrabold tracking-widest text-white uppercase">
-                    MALAYSIA NATIONAL QR
-                  </p>
-                  <p className="mt-0.5 text-center text-[11px] font-mono font-bold text-white/90">
-                    ID: {selectedGateway.accountNumber} · RM {amount.toFixed(2)}
-                  </p>
-                  {parsedQrInfo?.isDynamic && (
-                    <p className="mt-1 text-center text-[9.5px] font-extrabold text-[#fef08a] tracking-wide">
-                      AUTO-FILLED AMOUNT: RM {amount.toFixed(2)} ON SCAN
-                    </p>
-                  )}
-                </div>
+                )}
 
                 {/* Live Hosted Gateway Button (Shown ONLY when real merchant HOSTED_CHECKOUT_URL is configured) */}
                 {hasLiveHostedRedirect && safeExternalUrl(serverOrder?.checkoutUrl) && (

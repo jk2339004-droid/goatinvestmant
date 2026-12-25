@@ -169,9 +169,9 @@ export function buildDynamicDuitNowPayload(
 }
 
 export function getGatewayQrColor(_provider: GatewayProvider): string {
-  // Malaysia National QR (DuitNow) signature pink on crisp #FFFFFF matches the official uploaded QR
-  // while keeping strong contrast for eWallet & banking cameras.
-  return '#e11d48';
+  // Exact Malaysia National QR (DuitNow) magenta-pink sampled from the uploaded QR (#ed3068)
+  // on crisp #FFFFFF keeps visual fidelity and strong contrast for eWallet & banking cameras.
+  return '#ed3068';
 }
 
 export async function renderQrCodeDataUrl(
@@ -215,9 +215,9 @@ export async function renderBrandedDuitNowSlipDataUrl(params: {
   ctx.lineWidth = 4;
   ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
 
-  // Header gradient banner (Malaysia National QR Pink/Crimson)
+  // Header gradient banner (Malaysia National QR Pink matching #ed3068)
   const grad = ctx.createLinearGradient(16, 16, canvas.width - 16, 120);
-  grad.addColorStop(0, '#be123c');
+  grad.addColorStop(0, '#ed3068');
   grad.addColorStop(1, '#d81b60');
   ctx.fillStyle = grad;
   ctx.fillRect(16, 16, canvas.width - 32, 108);
