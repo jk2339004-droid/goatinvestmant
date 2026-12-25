@@ -35,7 +35,8 @@ import {
   Ticket,
   BarChart3,
   LogIn,
-  Palette
+  Palette,
+  Clock
 } from 'lucide-react';
 import { MerchantServerCard } from './MerchantServerCard';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
@@ -66,6 +67,12 @@ import {
   LOGOS
 } from '../types/rgf';
 import { processUploadedQrImage, isEmvCoPayload, compressLogoImage } from '../utils/duitnowQr';
+import {
+  CLOSED_DAY_OPTIONS,
+  DEFAULT_CLOSED_DAYS_MESSAGE,
+  DEFAULT_CLOSED_DAYS_OF_WEEK,
+  getClosedDayStatus
+} from '../utils/closedDays';
 
 type AdminTab =
   | 'analytics'
@@ -976,6 +983,124 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Weekend / Closed Days Control (Saturday & Sunday Off — Income & Withdrawals) */}
+              {(() => {
+                const cdStatus = getClosedDayStatus(siteConfig);
+                const selectedDays = Array.isArray(siteConfig.closedDaysOfWeek)
+                  ? siteConfig.closedDaysOfWeek
+                  : DEFAULT_CLOSED_DAYS_OF_WEEK;
+                const toggleClosedDay = (dayIdx: number) => {
+                  const next = selectedDays.includes(dayIdx)
+                    ? selectedDays.filter((d) => d !== dayIdx)
+                    : [...selectedDays, dayIdx].sort((a, b) => a - b);
+                  updateConfig('closedDaysOfWeek', next);
+                };
+                return (
+                  <div className="bg-[#fff7ed] border border-[#fdba74] rounded-2xl p-3.5 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-extrabold text-[#9a3412] flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[#ea580c]" />
+                          <span>Closed Days (Weekend Off — Sat &amp; Sun)</span>
+                        </h4>
+                        <p className="text-[10.5px] text-[#7c2d12]">
+                          Malaysia Time (MYT): Today is <strong>{cdStatus.dayName}</strong> · Closed Days: <strong>{cdStatus.closedDaysLabel}</strong>
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
+                          cdStatus.isClosedNow
+                            ? 'bg-[#fee2e2] text-[#991b1b] border border-[#fca5a5]'
+                            : 'bg-[#dcfce7] text-[#15803d] border border-[#86efac]'
+                        }`}
+                      >
+                        {cdStatus.isForcedClosed
+                          ? 'CLOSED (FORCED)'
+                          : cdStatus.isScheduledClosed
+                          ? 'CLOSED TODAY'
+                          : 'OPEN TODAY'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
+                        <span className="font-bold text-[#132a1c]">Enable Closed Days Schedule</span>
+                        <input
+                          type="checkbox"
+                          checked={siteConfig.closedDaysEnabled !== false}
+                          onChange={(e) => updateConfig('closedDaysEnabled', e.target.checked)}
+                          className="w-4 h-4 accent-[#ea580c]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fca5a5] rounded-xl px-3 py-2 cursor-pointer">
+                        <span className="font-bold text-[#991b1b]">Force Close Right Now</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(siteConfig.closedDaysForceNow)}
+                          onChange={(e) => updateConfig('closedDaysForceNow', e.target.checked)}
+                          className="w-4 h-4 accent-[#dc2626]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
+                        <span className="font-bold text-[#132a1c]">Stop Income &amp; Tasks</span>
+                        <input
+                          type="checkbox"
+                          checked={siteConfig.closedDaysBlockIncome !== false}
+                          onChange={(e) => updateConfig('closedDaysBlockIncome', e.target.checked)}
+                          className="w-4 h-4 accent-[#ea580c]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 bg-white border border-[#fed7aa] rounded-xl px-3 py-2 cursor-pointer">
+                        <span className="font-bold text-[#132a1c]">Turn OFF Withdrawals</span>
+                        <input
+                          type="checkbox"
+                          checked={siteConfig.closedDaysBlockWithdraw !== false}
+                          onChange={(e) => updateConfig('closedDaysBlockWithdraw', e.target.checked)}
+                          className="w-4 h-4 accent-[#ea580c]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="font-bold text-[#7c2d12] block text-[10.5px]">
+                        Select Weekly Closed Days (Default: Saturday &amp; Sunday)
+                      </span>
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {CLOSED_DAY_OPTIONS.map((d) => {
+                          const active = selectedDays.includes(d.index);
+                          return (
+                            <button
+                              key={d.index}
+                              type="button"
+                              onClick={() => toggleClosedDay(d.index)}
+                              className={`py-2 rounded-xl text-[10.5px] font-black border transition ${
+                                active
+                                  ? 'bg-[#dc2626] border-[#991b1b] text-white shadow-2xs'
+                                  : 'bg-white border-[#fed7aa] text-[#7c2d12] hover:bg-[#ffedd5]'
+                              }`}
+                            >
+                              {d.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-[#7c2d12] block text-[10.5px] mb-1">
+                        Closed Day Notice Message (Shown on Task, Ranch &amp; Withdraw pages)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={siteConfig.closedDaysMessage ?? DEFAULT_CLOSED_DAYS_MESSAGE}
+                        onChange={(e) => updateConfig('closedDaysMessage', e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[#fed7aa] bg-white text-[11px] font-medium"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Dedicated Paid-Plan Upgrade Bonus Spin Manager */}
               <div className="bg-[#fffef5] border border-[#f59e0b]/60 rounded-2xl p-3.5 space-y-3 text-xs">

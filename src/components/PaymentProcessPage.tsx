@@ -18,7 +18,6 @@ import {
   ShieldAlert,
   Smartphone,
   Upload,
-  Wallet,
   XCircle
 } from 'lucide-react';
 import {
@@ -886,115 +885,6 @@ export const PaymentProcessPage: React.FC<PaymentProcessPageProps> = ({
       </div>
 
       <div className="px-4 space-y-3.5">
-        {/* Hosted Checkout 3-Step Progress Stepper (Order -> Authorize -> Result) */}
-        <div className="bg-white border border-[#cde0d1] rounded-2xl px-4 py-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wide">
-            <div className="flex flex-col items-center gap-1 text-[#15803d]">
-              <span className="w-6 h-6 rounded-full bg-[#16a34a] text-white flex items-center justify-center">
-                {paymentPhase === 'idle' ? '1' : <Check className="w-3.5 h-3.5 stroke-[3]" />}
-              </span>
-              <span>Order</span>
-            </div>
-            <div
-              className={`flex-1 h-0.5 mb-4 rounded-full ${
-                paymentPhase !== 'idle' ? 'bg-[#16a34a]' : 'bg-[#dbe7dd]'
-              }`}
-            />
-            <div
-              className={`flex flex-col items-center gap-1 ${
-                paymentPhase === 'idle'
-                  ? 'text-[#14532d]'
-                  : paymentPhase === 'tracking' || paymentPhase === 'verifying'
-                  ? 'text-[#b45309]'
-                  : 'text-[#15803d]'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                  paymentPhase === 'idle'
-                    ? 'bg-[#dcfce7] text-[#15803d] border border-[#86efac]'
-                    : paymentPhase === 'tracking' || paymentPhase === 'verifying'
-                    ? 'bg-[#f59e0b] text-white'
-                    : 'bg-[#16a34a] text-white'
-                }`}
-              >
-                {paymentPhase === 'success' ? (
-                  <Check className="w-3.5 h-3.5 stroke-[3]" />
-                ) : (
-                  '2'
-                )}
-              </span>
-              <span>Authorize</span>
-            </div>
-            <div
-              className={`flex-1 h-0.5 mb-4 rounded-full ${
-                paymentPhase === 'success' ? 'bg-[#16a34a]' : 'bg-[#dbe7dd]'
-              }`}
-            />
-            <div
-              className={`flex flex-col items-center gap-1 ${
-                paymentPhase === 'success' ? 'text-[#15803d]' : 'text-[#94a3b8]'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                  paymentPhase === 'success'
-                    ? 'bg-[#16a34a] text-white'
-                    : 'bg-[#eef3ec] text-[#64796c]'
-                }`}
-              >
-                {paymentPhase === 'success' ? (
-                  <Check className="w-3.5 h-3.5 stroke-[3]" />
-                ) : (
-                  '3'
-                )}
-              </span>
-              <span>Result</span>
-            </div>
-          </div>
-
-          <div className="mt-2.5 pt-2 border-t border-[#edf3ee] grid grid-cols-2 gap-2 text-[10.5px] tabular-nums">
-            <div className="min-w-0">
-              <span className="text-[#64796c] block">Order ID</span>
-              <strong className="font-mono text-[#132a1c] truncate block">{orderId}</strong>
-            </div>
-            <div className="text-right min-w-0">
-              <span className="text-[#64796c] block">Issue Date</span>
-              <strong className="text-[#132a1c] truncate block">
-                {new Date(serverOrder?.createdAt || Date.now()).toLocaleString('en-GB', {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit'
-                })}
-              </strong>
-            </div>
-          </div>
-        </div>
-
-        {/* Live User Wallet & After-Deposit Summary */}
-        <div className="bg-white border border-[#cde0d1] rounded-2xl p-3.5 flex items-center justify-between gap-3 tabular-nums">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#dcfce7] text-[#15803d] flex items-center justify-center shrink-0">
-              <Wallet className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] text-[#5c7264] font-semibold">
-                Current Wallet ({memberId})
-              </p>
-              <p className="text-sm font-extrabold text-[#132a1c]">
-                RM {walletBalance.toFixed(2)}
-              </p>
-            </div>
-          </div>
-          <div className="text-right shrink-0">
-            <p className="text-[11px] text-[#15803d] font-semibold">After Verified Pay</p>
-            <p className="text-sm font-extrabold text-[#14532d]">
-              RM {projectedBalance.toFixed(2)}
-            </p>
-          </div>
-        </div>
-
         {/* Live QR Session Countdown */}
         <div
           className={`rounded-2xl p-3.5 border transition ${

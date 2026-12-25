@@ -138,6 +138,7 @@ import {
   TASK_ROLE_META,
   LEGACY_DEFAULT_RANK_LOGOS
 } from './types/rgf';
+import { getClosedDayStatus, getMalaysiaDateKey, hasWithdrawnToday } from './utils/closedDays';
 
 const STORAGE_KEY = 'rgf_royal_goat_farm_state_v2';
 const ADMIN_UI_OPEN_KEY = 'rgf_admin_ui_open_v1';
@@ -149,7 +150,7 @@ function isAdminDomainRoute(): boolean {
   return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#admin';
 }
 
-const TIER_ART_VERSION = 15;
+const TIER_ART_VERSION = 16;
 
 const FIXED_DEPOSIT_PRESETS = ['100', '150', '450', '1350', '4480', '13440', '32400', '65000', '130000'] as const;
 const FIXED_WITHDRAW_PRESETS = ['10', '20', '70', '200', '700', '2000', '7000', '15000', '30000'] as const;
@@ -318,9 +319,18 @@ function loadInitialState(): PersistedAppState {
       Array.isArray(parsed.gateways) && parsed.gateways.length > 0
         ? parsed.gateways
         : DEFAULT_GATEWAYS;
+    const rawGatewayMap = new Map(rawGateways.map((g) => [g.id, g]));
     const upgradedGateways = needsArtRefresh
       ? [
-          ...DEFAULT_GATEWAYS,
+          ...DEFAULT_GATEWAYS.map((def) => {
+            const existing = rawGatewayMap.get(def.id);
+            if (!existing) return def;
+            return {
+              ...def,
+              logoSrc: existing.logoSrc || def.logoSrc,
+              enabled: typeof existing.enabled === 'boolean' ? existing.enabled : def.enabled
+            };
+          }),
           ...rawGateways.filter((g) => !defaultGatewayMap.has(g.id))
         ]
       : rawGateways;
@@ -1232,6 +1242,8 @@ export default function App() {
     setScreen(target);
   };
 
+  const closedDayStatus = getClosedDayStatus(siteConfig);
+  const withdrewToday = hasWithdrawnToday(requests, userProfile.memberId);
   const activePlan = tiers.find((t) => t.id === activePlanId) || null;
   const isPaidActivePlan = Boolean(activePlan && activePlan.minAmount > 0);
   const canProcessPlanWork = isPaidActivePlan
@@ -1398,6 +1410,11 @@ export default function App() {
       return;
     }
 
+    if (closedDayStatus.incomeBlocked) {
+      showToast(closedDayStatus.message);
+      return;
+    }
+
     if (!canProcessPlanWork) {
       if (!isPaidActivePlan && freeTaskUsed) {
         showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
@@ -1523,6 +1540,10 @@ export default function App() {
 
   // Start specific Ranch Task in Working Hall (Shares exact daily plan profit budget — zero extra over-profit)
   const handleRunRanchTask = (taskId: string) => {
+    if (closedDayStatus.incomeBlocked) {
+      showToast(closedDayStatus.message);
+      return;
+    }
     if (!canProcessPlanWork) {
       if (!isPaidActivePlan && freeTaskUsed) {
         showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily tasks.');
@@ -1595,6 +1616,10 @@ export default function App() {
   };
 
   const handleClaimTodayRanchEarnings = () => {
+    if (closedDayStatus.incomeBlocked) {
+      showToast(closedDayStatus.message);
+      return;
+    }
     if (!canProcessPlanWork || !activePlan) {
       if (!isPaidActivePlan && freeTaskUsed) {
         showToast('Free task is one-time only and already used! Upgrade to a paid plan (R1–R3) for daily yield.');
@@ -2153,6 +2178,14 @@ export default function App() {
       showToast('Withdrawals are temporarily paused by Admin.');
       return;
     }
+    if (closedDayStatus.withdrawBlocked) {
+      showToast(closedDayStatus.message);
+      return;
+    }
+    if (withdrewToday) {
+      showToast('Daily limit reached: You can only withdraw once per day. Please try again tomorrow (MYT).');
+      return;
+    }
     if (!userProfile.fundPassword) {
       setWithdrawTipKind('no_fund_password');
       return;
@@ -2190,6 +2223,7 @@ export default function App() {
         method: methodLabel,
         status: 'pending',
         date: nowStamp,
+        dateKey: getMalaysiaDateKey(),
         reference: payoutRef
       },
       ...prev
@@ -4553,6 +4587,18 @@ export default function App() {
               <DynamicAdminTextBar siteConfig={siteConfig} />
 
               <div className="px-4 space-y-4">
+                {closedDayStatus.incomeBlocked && (
+                  <div className="bg-[#fff7ed] border-2 border-[#fb923c] rounded-2xl p-3.5 flex items-start gap-2.5 text-[#9a3412] shadow-xs">
+                    <Clock className="w-5 h-5 shrink-0 mt-0.5 text-[#ea580c]" />
+                    <div className="text-[11.5px] leading-snug">
+                      <p className="font-black text-[#991b1b] uppercase tracking-wide">
+                        Closed Day · {closedDayStatus.dayName} ({closedDayStatus.closedDaysLabel} Off)
+                      </p>
+                      <p className="font-semibold text-[#7c2d12] mt-0.5">{closedDayStatus.message}</p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Daily Task 3D Specialist Character Crew */}
                 <div className="bg-white border border-[#cde0d1] border-b-[3px] rounded-2xl p-3 space-y-2.5 shadow-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -4641,19 +4687,32 @@ export default function App() {
                         }
                         handleStartFeedingWork();
                       }}
-                      disabled={canProcessPlanWork && feedingRoundsDone >= maxFeedingRounds}
+                      disabled={
+                        closedDayStatus.incomeBlocked ||
+                        (canProcessPlanWork && feedingRoundsDone >= maxFeedingRounds)
+                      }
                       className={`relative overflow-hidden w-full font-extrabold text-[13px] py-3.5 rounded-xl border-b-[4px] active:border-b active:translate-y-[2px] shadow-sm transition-all flex items-center justify-center gap-2 ${
-                        !canProcessPlanWork
+                        closedDayStatus.incomeBlocked
+                          ? 'bg-[#fee2e2] border-[#f87171] text-[#991b1b] cursor-not-allowed'
+                          : !canProcessPlanWork
                           ? 'bg-[#14532d] hover:bg-[#166534] border-[#052e16] text-white'
                           : feedingRoundsDone >= maxFeedingRounds
                           ? 'bg-[#dce6de] border-[#9fb5a5] text-[#4b6355] cursor-default'
                           : 'bg-[#16a34a] hover:bg-[#15803d] border-[#14532d] text-white'
                       }`}
                     >
-                      {(!canProcessPlanWork || feedingRoundsDone < maxFeedingRounds) && (
-                        <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
-                      )}
-                      {!canProcessPlanWork ? (
+                      {!closedDayStatus.incomeBlocked &&
+                        (!canProcessPlanWork || feedingRoundsDone < maxFeedingRounds) && (
+                          <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                        )}
+                      {closedDayStatus.incomeBlocked ? (
+                        <>
+                          <Lock className="w-4 h-4 relative" />
+                          <span className="relative">
+                            Closed Day ({closedDayStatus.closedDaysLabel}) · Tasks Paused
+                          </span>
+                        </>
+                      ) : !canProcessPlanWork ? (
                         <>
                           <ArrowRight className="w-4 h-4 relative" />
                           <span className="relative">
@@ -5716,18 +5775,32 @@ export default function App() {
                 </div>
 
                 {/* Bottom Claim Remaining Yield CTA */}
+                {closedDayStatus.incomeBlocked && (
+                  <div className="bg-[#fff7ed] border border-[#fdba74] rounded-xl px-3 py-2 text-[11px] font-bold text-[#9a3412] flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#ea580c] shrink-0" />
+                    <span>{closedDayStatus.message}</span>
+                  </div>
+                )}
                 <button
                   onClick={handleClaimTodayRanchEarnings}
-                  disabled={earningsClaimedToday || (Boolean(activePlan) && remainingPlanProfitToday <= 0)}
+                  disabled={
+                    closedDayStatus.incomeBlocked ||
+                    earningsClaimedToday ||
+                    (Boolean(activePlan) && remainingPlanProfitToday <= 0)
+                  }
                   className={`w-full font-bold text-[13px] py-3.5 rounded-xl shadow-sm transition tabular-nums ${
-                    !canProcessPlanWork || !activePlan
+                    closedDayStatus.incomeBlocked
+                      ? 'bg-[#fee2e2] border border-[#f87171] text-[#991b1b] cursor-not-allowed'
+                      : !canProcessPlanWork || !activePlan
                       ? 'bg-[#edf6ef] border border-[#cde0d1] text-[#14532d]'
                       : earningsClaimedToday || remainingPlanProfitToday <= 0
                       ? 'bg-[#dce6de] text-[#4b6355] cursor-default'
                       : 'bg-[#14532d] hover:bg-[#166534] border-b-[3px] border-[#052e16] active:translate-y-[1px] text-white'
                   }`}
                 >
-                  {!canProcessPlanWork || !activePlan
+                  {closedDayStatus.incomeBlocked
+                    ? `Closed Day (${closedDayStatus.closedDaysLabel}) · Income Paused`
+                    : !canProcessPlanWork || !activePlan
                     ? 'Select a Ranch Plan to Claim Daily Yield'
                     : earningsClaimedToday || remainingPlanProfitToday <= 0
                     ? `Daily Plan Profit Complete (RM ${dailyReturnAmount.toFixed(2)} / RM ${dailyReturnAmount.toFixed(2)}) ✓`
@@ -7752,15 +7825,54 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* Closed Day Notice Banner on Withdraw Screen */}
+                  {isWithdrawPage && closedDayStatus.withdrawBlocked && (
+                    <div className="bg-[#fff7ed] border-2 border-[#fb923c] rounded-2xl p-3.5 flex items-start gap-2.5 text-[#9a3412] shadow-xs">
+                      <Lock className="w-5 h-5 shrink-0 mt-0.5 text-[#dc2626]" />
+                      <div className="text-[11.5px] leading-snug">
+                        <p className="font-black text-[#991b1b] uppercase tracking-wide">
+                          Withdrawals OFF · {closedDayStatus.dayName} ({closedDayStatus.closedDaysLabel} Closed)
+                        </p>
+                        <p className="font-semibold text-[#7c2d12] mt-0.5">{closedDayStatus.message}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Daily Once-Per-Day Withdrawal Limit Notice */}
+                  {isWithdrawPage && !closedDayStatus.withdrawBlocked && withdrewToday && (
+                    <div className="bg-[#fffbeb] border-2 border-[#f59e0b] rounded-2xl p-3.5 flex items-start gap-2.5 text-[#92400e] shadow-xs">
+                      <Clock className="w-5 h-5 shrink-0 mt-0.5 text-[#d97706]" />
+                      <div className="text-[11.5px] leading-snug">
+                        <p className="font-black text-[#92400e] uppercase tracking-wide">
+                          Daily Withdrawal Limit Reached (1/1 Today)
+                        </p>
+                        <p className="font-semibold text-[#78350f] mt-0.5">
+                          You have already submitted 1 withdrawal today. You can submit your next withdrawal tomorrow (MYT).
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Submit / Deposit QR CTA */}
                   <button
+                    disabled={isWithdrawPage && (closedDayStatus.withdrawBlocked || withdrewToday)}
                     onClick={() => handleWalletSubmit(isWithdrawPage ? 'withdraw' : 'recharge')}
-                    className="relative overflow-hidden w-full bg-[#22c55e] hover:bg-[#16a34a] border-b-[4px] border-[#15803d] active:border-b active:translate-y-[2px] text-white font-extrabold text-[14px] py-3.5 rounded-2xl shadow-sm transition-all"
+                    className={`relative overflow-hidden w-full font-extrabold text-[14px] py-3.5 rounded-2xl shadow-sm transition-all border-b-[4px] active:border-b active:translate-y-[2px] ${
+                      isWithdrawPage && (closedDayStatus.withdrawBlocked || withdrewToday)
+                        ? 'bg-[#fee2e2] border-[#f87171] text-[#991b1b] cursor-not-allowed'
+                        : 'bg-[#22c55e] hover:bg-[#16a34a] border-[#15803d] text-white'
+                    }`}
                   >
-                    <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    {!(isWithdrawPage && (closedDayStatus.withdrawBlocked || withdrewToday)) && (
+                      <span className="absolute inset-y-0 w-12 bg-white/25 animate-shine-sweep pointer-events-none" />
+                    )}
                     <span className="relative">
                       {isWithdrawPage
-                        ? tr(lang, 'Submit', 'Hantar')
+                        ? closedDayStatus.withdrawBlocked
+                          ? `Withdrawals OFF (${closedDayStatus.closedDaysLabel} Closed)`
+                          : withdrewToday
+                          ? 'Daily Limit Used (1/1 Today)'
+                          : tr(lang, 'Submit', 'Hantar')
                         : `${tr(lang, 'Deposit', 'Deposit')} RM ${(Number(amountInput) || 0).toFixed(2)} · Auto-Amount QR`}
                     </span>
                   </button>

@@ -169,8 +169,9 @@ export function buildDynamicDuitNowPayload(
 }
 
 export function getGatewayQrColor(_provider: GatewayProvider): string {
-  // Pure crisp #000000 on #FFFFFF ensures maximum reliability on Malaysia eWallet & DuitNow cameras
-  return '#000000';
+  // Malaysia National QR (DuitNow) signature pink on crisp #FFFFFF matches the official uploaded QR
+  // while keeping strong contrast for eWallet & banking cameras.
+  return '#e11d48';
 }
 
 export async function renderQrCodeDataUrl(

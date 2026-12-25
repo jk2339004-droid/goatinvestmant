@@ -65,7 +65,7 @@ export const LOGOS = {
   farmLicenceCert: '/assets/aistudio/image_d5004499.png',
   duitnowLogo: '/assets/aistudio/images__3__24a21ed0.jpg',
   tngLogo: '/assets/aistudio/images__4__57164f0f.jpg',
-  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-21_at_11.40.43_PM_4cf2f2e7.jpeg',
+  chowQrImg: '/assets/aistudio/WhatsApp_Image_2026-12-25_at_1.03.26_PM_abf36b9a.jpeg',
   withdrawalGuideImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_11.19.59_AM_550db7b0.jpeg',
   rgfLevelTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-17_at_7.05.06_AM_f60faf3e.jpeg',
   referralCommissionTableImg: '/assets/aistudio/WhatsApp_Image_2026-12-20_at_7.27.53_PM_c1fab877.jpeg',
@@ -186,6 +186,12 @@ export interface SiteConfig {
   dailyTaskSubtitle?: string;
   jobBoardTitle?: string;
   jobBoardSubtitle?: string;
+  closedDaysEnabled?: boolean;
+  closedDaysOfWeek?: number[];
+  closedDaysBlockIncome?: boolean;
+  closedDaysBlockWithdraw?: boolean;
+  closedDaysForceNow?: boolean;
+  closedDaysMessage?: string;
 }
 
 export interface InvestmentTier {
@@ -318,6 +324,7 @@ export interface DepositWithdrawRequest {
   method: string;
   status: 'pending' | 'approved' | 'rejected';
   date: string;
+  dateKey?: string;
   reference?: string;
   receiptImage?: string;
 }
@@ -558,6 +565,13 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   siteMutedTextColor: '',
   dailyTaskTitle: 'Goat Feeding Work • Suapan',
   dailyTaskSubtitle: 'Feed Royal Goat Farm units with our specialist crew to earn daily returns',
+  closedDaysEnabled: true,
+  closedDaysOfWeek: [0, 6],
+  closedDaysBlockIncome: true,
+  closedDaysBlockWithdraw: true,
+  closedDaysForceNow: false,
+  closedDaysMessage:
+    'Weekend Closed Day (Saturday & Sunday). Daily tasks, income, and withdrawals are paused and resume Monday.',
   jobBoardTitle: 'Daily Try Luck + Job',
   jobBoardSubtitle: 'My Position · Partner Career & Avatars · Story',
 };
